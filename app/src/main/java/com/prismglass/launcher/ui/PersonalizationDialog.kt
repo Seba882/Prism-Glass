@@ -150,6 +150,7 @@ fun PersonalizationDialog(model: LauncherViewModel, apps: List<LauncherApp>, sys
                                 NumberRow(stringResource(R.string.drawer_columns), prefs.drawerColumns, 3..8, "drawerColumns") { model.updatePreferences { p -> p.copy(drawerColumns = it) } }
                                 Toggle(stringResource(R.string.reverse_apps), prefs.reverseApps, "reverseApps") { model.updatePreferences { p -> p.copy(reverseApps = it) } }
                                 Toggle(stringResource(R.string.drawer_recent_row), prefs.drawerRecentRow, "drawerRecentRow", model::setDrawerRecentRow)
+                                SearchSettings(model)
                                 TextButton(onClick = { hidden = true }, modifier = Modifier.testTag("hiddenApps")) { Text(stringResource(R.string.hide_apps)) }
                                 Text(stringResource(R.string.hide_apps_hint), style = MaterialTheme.typography.bodySmall)
                             }
@@ -307,3 +308,24 @@ private fun ShortcutSelectionDialog(model: LauncherViewModel, app: LauncherApp, 
 }
 
 
+
+@Composable
+private fun SearchSettings(model: LauncherViewModel) {
+    val prefs = LocalLauncherPreferences.current
+    val hasToken by model.hasHaToken.collectAsStateWithLifecycle()
+    val permission = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { granted ->
+        model.updatePreferences { it.copy(searchContacts = granted) }
+    }
+    Text(stringResource(R.string.search_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
+    Text(stringResource(R.string.search_hint), style = MaterialTheme.typography.bodySmall)
+    Toggle(stringResource(R.string.search_contacts_toggle), prefs.searchContacts, "searchContacts") { enabled ->
+        if (enabled) permission.launch(android.Manifest.permission.READ_CONTACTS)
+        else model.updatePreferences { it.copy(searchContacts = false) }
+    }
+    Toggle(stringResource(R.string.search_ha_toggle), prefs.searchHa, "searchHa") { enabled ->
+        model.updatePreferences { it.copy(searchHa = enabled) }
+        if (enabled) model.refreshHaEntities(force = true)
+    }
+    if (prefs.searchHa && !hasToken) Text(stringResource(R.string.assistant_ha_no_token), style = MaterialTheme.typography.bodySmall)
+}

@@ -309,6 +309,37 @@ class LauncherViewModel(application: Application, private val savedStateHandle: 
             mutableChatBusy.value = false
         }
     }
+    // ---- Universal search: Home Assistant entities (cached for 60 s) ----
+    private val mutableHaEntities = MutableStateFlow<List<com.prismglass.launcher.search.HaEntity>>(emptyList())
+    val haEntities = mutableHaEntities.asStateFlow()
+    private var haEntitiesAt = 0L
+    fun refreshHaEntities(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && now - haEntitiesAt < 60_000) return
+        haEntitiesAt = now
+        viewModelScope.launch {
+            val prefs = preferencesRepository.data.first()
+            if (!prefs.searchHa) return@launch
+            val token = withContext(Dispatchers.IO) { secrets.get(com.prismglass.launcher.ai.SecretStore.HA_TOKEN) } ?: return@launch
+            val url = com.prismglass.launcher.search.HaEntities.statesUrl(prefs.ha) ?: return@launch
+            try {
+                val body = com.prismglass.launcher.ai.GeminiClassifier.request(url, mapOf("Authorization" to "Bearer $token"), null)
+                mutableHaEntities.value = withContext(Dispatchers.Default) { com.prismglass.launcher.search.HaEntities.parse(body) }
+            } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { haEntitiesAt = 0L }
+        }
+    }
+    fun toggleHaEntity(entity: com.prismglass.launcher.search.HaEntity) {
+        viewModelScope.launch {
+            val prefs = preferencesRepository.data.first()
+            val token = withContext(Dispatchers.IO) { secrets.get(com.prismglass.launcher.ai.SecretStore.HA_TOKEN) } ?: return@launch
+            val url = com.prismglass.launcher.search.HaEntities.serviceUrl(prefs.ha, entity) ?: return@launch
+            try {
+                com.prismglass.launcher.ai.GeminiClassifier.request(url, mapOf("Authorization" to "Bearer $token"), com.prismglass.launcher.search.HaEntities.serviceBody(entity))
+                kotlinx.coroutines.delay(400); refreshHaEntities(force = true)
+            } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { notices.send(R.string.search_ha_error) }
+        }
+    }
+
     fun newChat() { mutableChat.value = emptyList(); assistantClient.reset() }
     private fun assistantError(reason: AiException.Reason, backend: com.prismglass.launcher.assistant.AssistantBackend): Int =
         if (backend == com.prismglass.launcher.assistant.AssistantBackend.HOME_ASSISTANT) when (reason) {

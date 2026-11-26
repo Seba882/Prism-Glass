@@ -342,6 +342,7 @@ fun AppDrawer(
     folders: List<LayoutItem> = emptyList(), layout: LayoutState? = null, appsByKey: Map<String, LauncherApp> = emptyMap(),
     onOpenFolder: (LayoutItem) -> Unit = {},
     recent: List<LauncherApp> = emptyList(), showIndex: Boolean = false,
+    footer: (@Composable () -> Unit)? = null,
 ) {
     val options = stringResource(R.string.item_options)
     val scope = rememberCoroutineScope()
@@ -421,6 +422,7 @@ fun AppDrawer(
                         labelStyle, outlined, maxLines, singleWordSize)
                 }
             }
+            if (footer != null) item(key = "searchFooter", span = { GridItemSpan(maxLineSpan) }) { footer() }
         }
     }
     if (showIndex && apps.size > 12) {

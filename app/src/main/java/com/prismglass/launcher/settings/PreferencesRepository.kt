@@ -39,6 +39,7 @@ data class LauncherPreferences(
     val shelf: ShelfSettings = ShelfSettings(),
     val aiFolders: AiFolderSettings = AiFolderSettings(),
     val drawerRecentRow: Boolean = false,
+    val searchContacts: Boolean = false, val searchHa: Boolean = false,
     val workMode: WorkModeSettings = WorkModeSettings(),
     val assistant: com.prismglass.launcher.assistant.AssistantSettings = com.prismglass.launcher.assistant.AssistantSettings(),
 )
@@ -98,6 +99,8 @@ class PreferencesRepository(private val store: DataStore<Preferences>) {
             petGameEnabled = p[bool("pet_game_enabled")] ?: false,
             accentColor = AccentPalette.opaque(p[int("accent_color")] ?: AccentPalette.DEFAULT),
             drawerRecentRow = p[bool("drawer_recent_row")] ?: false,
+            searchContacts = p[bool("search_contacts")] ?: false,
+            searchHa = p[bool("search_ha")] ?: false,
             assistant = com.prismglass.launcher.assistant.AssistantSettings(
                 backend = enum(p[str("assistant_backend")], com.prismglass.launcher.assistant.AssistantBackend.GEMINI),
                 speak = p[bool("assistant_speak")] ?: false,
@@ -168,6 +171,8 @@ class PreferencesRepository(private val store: DataStore<Preferences>) {
             p[bool("pet_game_enabled")] = v.petGameEnabled
             p[int("accent_color")] = AccentPalette.opaque(v.accentColor)
             p[bool("drawer_recent_row")] = v.drawerRecentRow
+            p[bool("search_contacts")] = v.searchContacts
+            p[bool("search_ha")] = v.searchHa
             p[str("assistant_backend")] = v.assistant.backend.name
             p[bool("assistant_speak")] = v.assistant.speak
             p[str("assistant_ha_agent")] = v.assistant.haAgentId.take(80)

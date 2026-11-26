@@ -545,7 +545,7 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
                                     Text(stringResource(R.string.load_error), style = LocalTextStyle.current.copy(shadow = textShadow))
                                     Button(onClick = model::refresh) { Text(stringResource(R.string.retry)) }
                                 }
-                                visible.isEmpty() && shownDrawerFolders.isEmpty() && recentRow.isEmpty() -> Text(stringResource(when {
+                                visible.isEmpty() && shownDrawerFolders.isEmpty() && recentRow.isEmpty() && query.isBlank() -> Text(stringResource(when {
                                     query.isNotBlank() -> R.string.no_results
                                     selectedCategory != null -> R.string.drawer_category_empty
                                     else -> R.string.no_apps
@@ -554,7 +554,8 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
                                     { if (!model.launchApp(it)) { model.refresh(); notify(launchError) } },
                                     openMenu, Modifier.fillMaxSize(), gridState,
                                     folders = shownDrawerFolders, layout = layout, appsByKey = apps,
-                                    onOpenFolder = { folderId = it.id }, recent = recentRow, showIndex = browsingAll)
+                                    onOpenFolder = { folderId = it.id }, recent = recentRow, showIndex = browsingAll,
+                                    footer = if (query.isNotBlank()) ({ SearchResults(query, model) }) else null)
                             }
                         }
                     }
