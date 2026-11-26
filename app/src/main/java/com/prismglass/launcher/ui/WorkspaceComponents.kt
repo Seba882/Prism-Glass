@@ -95,8 +95,13 @@ fun WorkspaceGrid(
     revision: Long, registry: DragRegistry, selected: Slot?, placing: Boolean,
     onSlot: (Slot) -> Unit, onLaunch: (LayoutItem) -> Unit, onMenu: (ItemPayload) -> Unit,
     modifier: Modifier = Modifier,
+    resizingId: String? = null,
+    onResizeWidget: (LayoutItem) -> Unit = {},
+    onResizeDone: () -> Unit = {},
 ) {
     val prefs = LocalLauncherPreferences.current
+    // Size shown while a resize handle is dragged; the layout is saved only when the finger is lifted.
+    var resizePreview by remember(resizingId) { mutableStateOf<LayoutItem?>(null) }
     BoxWithConstraints(modifier) {
         val cellWidth = maxWidth / layout.config.columns
         val labelHeight = workspaceLabelHeight(prefs)
@@ -113,7 +118,8 @@ fun WorkspaceGrid(
                         Modifier.offset(cellWidth * (position % layout.config.columns), cellHeight * (position / layout.config.columns))
                             .size(cellWidth, cellHeight))
                 }
-                layout.items.filter { it.isWidget && it.container == pageContainer(page) }.forEach { widget ->
+                layout.items.filter { it.isWidget && it.container == pageContainer(page) }.forEach { stored ->
+                    val widget = resizePreview?.takeIf { it.id == stored.id } ?: stored
                     key(widget.id, widget.widgetId) {
                         HostedWidget(widget, registry, revision, onMenu,
                             Modifier.offset(cellWidth * (widget.position % layout.config.columns), cellHeight * (widget.position / layout.config.columns))
@@ -131,6 +137,10 @@ fun WorkspaceGrid(
                                 .size(cellWidth * folder.spanX, cellHeight * folder.spanY).padding(prefs.gap.dp),
                             onPreviewApp = if (placing) null else onLaunch)
                     }
+                }
+                layout.items.find { it.id == resizingId && it.isWidget && it.container == pageContainer(page) }?.let { widget ->
+                    WidgetResizeFrame(widget, layout, cellWidth, cellHeight, onPreview = { resizePreview = it },
+                        onCommit = onResizeWidget, onDone = onResizeDone)
                 }
             }
         }

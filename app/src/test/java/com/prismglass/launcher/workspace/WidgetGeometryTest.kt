@@ -38,6 +38,19 @@ class WidgetGeometryTest {
         assertNull(shrunk.at(pageContainer(0), 5))
         assertEquals(2, shrunk.items.size)
     }
+    @Test fun dragResizeFromLeftOrTopMovesOriginAndRejectsCollision() {
+        val start = state(); val original = start.items.single()
+        val moved = LayoutEngine.place(start, ItemPayload(original.id, title = original.title), Slot(pageContainer(0), 5))
+        val item = moved.items.single()
+        // Left edge dragged one cell left: origin moves from column 1 to 0, width grows to 3.
+        val wider = LayoutEngine.resizeWidget(moved, item.id, 3, 2, position = 4)
+        assertEquals(setOf(4, 5, 6, 8, 9, 10), occupiedCells(wider.items.single(), wider.config))
+        // Top edge dragged one row up.
+        val taller = LayoutEngine.resizeWidget(moved, item.id, 2, 3, position = 1)
+        assertEquals(setOf(1, 2, 5, 6, 9, 10), occupiedCells(taller.items.single(), taller.config))
+        val withIcon = LayoutEngine.place(moved, ItemPayload(appKey = "app", title = "A"), Slot(pageContainer(0), 0))
+        rejected { LayoutEngine.resizeWidget(withIcon, item.id, 3, 3, position = 0) }
+    }
     @Test fun gridReflowPreservesWidgetRectangleAndEveryIcon() {
         var state = state()
         repeat(6) { index -> state = LayoutEngine.place(state, ItemPayload(appKey = "a$index", title = "A$index"), LayoutEngine.firstFree(state, pageContainer(0))) }

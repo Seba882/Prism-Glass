@@ -106,9 +106,10 @@ object LayoutEngine {
         return base.copy(items = base.items + placed).also(::validate)
     }
 
-    fun resizeWidget(state: LayoutState, id: String, spanX: Int, spanY: Int): LayoutState {
+    /** Live resize from the desktop frame; dragging the left/top edge also moves the widget's origin [position]. */
+    fun resizeWidget(state: LayoutState, id: String, spanX: Int, spanY: Int, position: Int? = null): LayoutState {
         val widget = state.items.find { it.id == id && it.isWidget } ?: reject()
-        val next = widget.copy(spanX = spanX, spanY = spanY)
+        val next = widget.copy(spanX = spanX, spanY = spanY, position = position ?: widget.position)
         if (!fits(state, next)) reject(LayoutRejected.Reason.FULL)
         return state.copy(items = state.items.map { if (it.id == id) next else it }).also(::validate)
     }

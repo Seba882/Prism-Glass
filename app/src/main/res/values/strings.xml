@@ -173,9 +173,7 @@
     <string name="widget_rebind">Przywróć powiązanie</string>
     <string name="widget_remove">Usuń widget</string>
     <string name="widget_span">%1$d × %2$d pola</string>
-    <string name="widget_width">Szerokość w polach</string>
-    <string name="widget_height">Wysokość w polach</string>
-    <string name="widget_resize_hint">Rozmiar musi zmieścić się na stronie bez nachodzenia na ikony. Zakres może ograniczać aplikacja widgetu.</string>
+    <string name="widget_resize_done">Gotowe</string>
     <string name="layout_locked">Układ jest zablokowany. Odblokuj go w Personalizacji.</string>
     <string name="lock_layout">Zablokuj układ pulpitu</string>
     <string name="preferences_read_error">Nie można odczytać ustawień. Oryginalne dane nie zostały zresetowane.</string>

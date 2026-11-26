@@ -301,6 +301,7 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
             showGame && gameLocked -> gameLocked = false
             !onDesktop -> goHome()
             drag != null -> drag = null
+            resizingWidget != null -> resizingWidget = null
             folderId != null -> folderId = null
             placement != null -> placement = null
             showApps -> closeDrawer()
@@ -473,7 +474,7 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
             interceptTap = { point -> petVisible && !nativeWidgetAt(point) && pet.hit(point) })
     }) {
         HorizontalPager(pager, beyondViewportPageCount = 2,
-            key = { pages.key(it) }, userScrollEnabled = !preview && !gameLocked && drag == null && placement == null && !showApps && folderId == null,
+            key = { pages.key(it) }, userScrollEnabled = !preview && !gameLocked && drag == null && resizingWidget == null && placement == null && !showApps && folderId == null,
             modifier = Modifier.fillMaxSize().testTag("screenPager")) { screen ->
         if (pages.kind(screen) == LauncherPage.DESKTOP) {
         val inactiveRegistry = remember(screen) { DragRegistry() }
@@ -481,7 +482,7 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
         val page = pages.desktop(screen)
         val drawerHere = showApps && screen == pager.currentPage
         val needsBackdrop = menu != null || layoutDialog || personalization || widgetPicker ||
-            resizingWidget != null || rename != null || newFolder || removeFolder != null || editDrawerCategories
+            rename != null || newFolder || removeFolder != null || editDrawerCategories
         val labelBackdrop = when {
             drawerHere -> WorkspaceLabelBackdrop.SURFACE
             petSettings.wallpaperEnabled && petSettings.background.isProcedural -> WorkspaceLabelBackdrop.DARK
@@ -578,7 +579,10 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
                             .semantics { onLongClick(resourceValues.getString(R.string.desktop_options)) { desktopOptions = true; true } }
                             .onGloballyPositioned { if(screen == pager.currentPage) pageArea = it.boundsInRoot() }) {
                         WorkspaceGrid(visibleLayout ?: layout, page, apps, model.repository, state.revision, pageRegistry, selected, placement != null,
-                            selectSlot, launch, openMenu, Modifier.fillMaxSize())
+                            selectSlot, launch, openMenu, Modifier.fillMaxSize(),
+                            resizingId = resizingWidget?.id, onResizeWidget = { item ->
+                                model.editLayout { LayoutEngine.resizeWidget(it, item.id, item.spanX, item.spanY, item.position) }
+                            }, onResizeDone = { resizingWidget = null })
                     }
                     Row(Modifier.fillMaxWidth().height(26.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                         repeat(layout.config.pages) { index ->
@@ -721,9 +725,6 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
     if (widgetPicker && widgetController != null) WidgetPicker(widgetController, desktopPage, { widgetPicker = false })
     if (layout != null) {
         editingIcon?.let { payload -> payload.appKey?.let { key -> IndividualIconPicker(model, key, payload.title) { editingIcon = null } } }
-        resizingWidget?.let { item -> WidgetResizeDialog(item, layout.config, { resizingWidget = null }) { x, y ->
-            model.editLayout { LayoutEngine.resizeWidget(it, item.id, x, y) }
-        } }
         menu?.let { payload ->
             val item = layout.items.find { it.id == payload.itemId }
             if (item?.isWidget == true) WidgetMenu(item, prefs.locked, { menu = null },
