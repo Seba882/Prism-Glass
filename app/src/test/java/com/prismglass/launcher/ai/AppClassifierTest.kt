@@ -106,4 +106,9 @@ class AppClassifierTest {
     @Test fun requestBodyIsValidJson() {
         JSONObject(AiProtocol.requestBody(listOf(app("a.b.c")), folders).toString())
     }
+    @Test fun excludedFoldersAreNeverShared() {
+        assertEquals(listOf("games", "msg"), FolderPlanner.shareable(folders, setOf("ms")).map { it.id })
+        val custom = AiFolderSettings(excludedFolders = setOf("ms", "x"))
+        assertEquals(custom.excludedFolders, PreferencesRepository.decode(PreferencesRepository.snapshot(LauncherPreferences(aiFolders = custom))).aiFolders.excludedFolders)
+    }
 }

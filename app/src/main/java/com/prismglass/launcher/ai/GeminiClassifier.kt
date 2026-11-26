@@ -27,19 +27,32 @@ class GeminiClassifier(
         }.associate { it.key to it.value }
     }
 
-    private suspend fun post(url: URL, key: String, body: String): String = withContext(Dispatchers.IO) {
+    /** Checks key and model without sending any app data (GET models/{model}). */
+    suspend fun testConnection() {
+        val key = apiKey()?.takeIf { it.isNotBlank() } ?: throw AiException(AiException.Reason.NO_KEY)
+        val base = requestUrl(endpoint, model).toString().removeSuffix(":generateContent")
+        request(URL(base), mapOf("x-goog-api-key" to key), null)
+    }
+
+    private suspend fun post(url: URL, key: String, body: String): String = request(url, mapOf("x-goog-api-key" to key), body)
+
+    companion object Http {
+        /** Small HTTPS/HTTP client: no redirects, bounded response, typed errors, nothing logged. */
+        suspend fun request(url: URL, headers: Map<String, String>, body: String?): String = withContext(Dispatchers.IO) {
         val connection = (url.openConnection() as HttpURLConnection)
         try {
-            connection.requestMethod = "POST"
+            connection.requestMethod = if (body == null) "GET" else "POST"
             connection.connectTimeout = 15_000; connection.readTimeout = 30_000
             connection.instanceFollowRedirects = false
-            connection.doOutput = true
-            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            connection.setRequestProperty("x-goog-api-key", key)
-            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
+            if (body != null) {
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            }
             val code = connection.responseCode
             when {
-                code == 400 || code == 401 || code == 403 -> throw AiException(AiException.Reason.KEY_REJECTED, "HTTP $code")
+                code == 400 || code == 401 || code == 403 || code == 404 -> throw AiException(AiException.Reason.KEY_REJECTED, "HTTP $code")
                 code == 429 -> throw AiException(AiException.Reason.QUOTA)
                 code !in 200..299 -> throw AiException(AiException.Reason.NETWORK, "HTTP $code")
             }
@@ -57,9 +70,8 @@ class GeminiClassifier(
         } catch (error: IOException) {
             throw AiException(AiException.Reason.NETWORK, error.javaClass.simpleName)
         } finally { connection.disconnect() }
-    }
+        }
 
-    companion object {
         const val DEFAULT_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta"
         const val DEFAULT_MODEL = "gemini-flash-latest"
         private const val MAX_RESPONSE_BYTES = 256 * 1024

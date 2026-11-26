@@ -350,6 +350,26 @@ class LauncherViewModel(application: Application, private val savedStateHandle: 
         mutableSuggestions.value = mutableSuggestions.value.filterNot { it.appKey == suggestion.appKey }
         editLayout { LayoutEngine.addAppToFolder(it, suggestion.appKey, suggestion.label, folderId) }
     }
+    private val mutableAiTest = MutableStateFlow<Pair<Boolean, Int>?>(null) // running?, message
+    val aiTest = mutableAiTest.asStateFlow()
+    fun testAi() {
+        viewModelScope.launch {
+            mutableAiTest.value = true to R.string.ai_test_running
+            val settings = preferencesRepository.data.first().aiFolders
+            mutableAiTest.value = false to try {
+                com.prismglass.launcher.ai.GeminiClassifier(settings.endpoint, settings.model) { secrets.apiKey() }.testConnection()
+                R.string.ai_test_ok
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (failure: AiException) { failure.reason.messageRes() }
+            catch (_: Exception) { R.string.ai_error_network }
+        }
+    }
+    fun acceptSuggestions(selected: List<FolderSuggestion>) {
+        if (selected.isEmpty()) return
+        val keys = selected.mapTo(HashSet()) { it.appKey }
+        mutableSuggestions.value = mutableSuggestions.value.filterNot { it.appKey in keys }
+        editLayout { start -> selected.fold(start) { layout, s -> runCatching { LayoutEngine.addAppToFolder(layout, s.appKey, s.label, s.folderId) }.getOrDefault(layout) } }
+    }
     /** Accepts every pending proposal in one layout edit. */
     fun acceptAllSuggestions() {
         val all = mutableSuggestions.value

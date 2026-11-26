@@ -35,6 +35,8 @@ object FolderPlanner {
         .map { folder -> FolderDescriptor(folder.id, folder.title, layout.children(folder.id).mapNotNull { child ->
             child.appKey?.let { AppDescriptor(it, child.title, packageOf(it)) } }) }
 
+    fun shareable(folders: List<FolderDescriptor>, excluded: Set<String>) = folders.filter { it.id !in excluded }
+
     fun packageOf(appKey: String) = appKey.substringAfter(':').substringBefore('/')
 
     /** Apps that are not placed anywhere in the layout and are not hidden. */
@@ -76,8 +78,10 @@ class FolderAssistant(context: Context, private val secrets: SecretStore) {
         }
         val offline = OfflineClassifier().classify(descriptors, folders)
         var error: AiException.Reason? = null
-        val ai = if (settings.offlineOnly || !secrets.hasApiKey()) emptyMap() else try {
-            GeminiClassifier(settings.endpoint, settings.model) { secrets.apiKey() }.classify(descriptors, folders)
+        // Excluded folders (name and contents) never leave the device; they are matched offline only.
+        val shared = FolderPlanner.shareable(folders, settings.excludedFolders)
+        val ai = if (settings.offlineOnly || !secrets.hasApiKey() || shared.isEmpty()) emptyMap() else try {
+            GeminiClassifier(settings.endpoint, settings.model) { secrets.apiKey() }.classify(descriptors, shared)
         } catch (failure: AiException) { error = failure.reason; emptyMap() }
         return FolderPlanner.plan(apps, folders, ai, offline, error)
     }

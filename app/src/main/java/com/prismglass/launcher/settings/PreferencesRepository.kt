@@ -45,6 +45,8 @@ data class AiFolderSettings(
     val enabled: Boolean = false, val offlineOnly: Boolean = false,
     val endpoint: String = com.prismglass.launcher.ai.GeminiClassifier.DEFAULT_ENDPOINT,
     val model: String = com.prismglass.launcher.ai.GeminiClassifier.DEFAULT_MODEL,
+    /** Folder ids never sent to the AI provider (matched offline only), e.g. company folders. */
+    val excludedFolders: Set<String> = emptySet(),
 )
 fun defaultGestures() = DesktopGesture.entries.associateWith {
     GestureBinding(when (it) {
@@ -102,7 +104,8 @@ class PreferencesRepository(private val store: DataStore<Preferences>) {
                 enabled = p[bool("ai_folders_enabled")] ?: false,
                 offlineOnly = p[bool("ai_offline_only")] ?: false,
                 endpoint = p[str("ai_endpoint")]?.take(256)?.takeIf { it.isNotBlank() } ?: AiFolderSettings().endpoint,
-                model = p[str("ai_model")]?.take(64)?.takeIf { it.isNotBlank() } ?: AiFolderSettings().model),
+                model = p[str("ai_model")]?.take(64)?.takeIf { it.isNotBlank() } ?: AiFolderSettings().model,
+                excludedFolders = p[stringSetPreferencesKey("ai_excluded_folders")] ?: emptySet()),
             badgesEnabled = p[bool("badges_enabled")] ?: true,
             badgeStyle = enum(p[str("badge_style")], BadgeStyle.NUMBER),
             iconPack = p[str("icon_pack")]?.takeIf { it.isEmpty() || validPackage(it) } ?: "",
@@ -160,6 +163,7 @@ class PreferencesRepository(private val store: DataStore<Preferences>) {
             p[bool("ai_offline_only")] = v.aiFolders.offlineOnly
             p[str("ai_endpoint")] = v.aiFolders.endpoint.take(256).ifBlank { AiFolderSettings().endpoint }
             p[str("ai_model")] = v.aiFolders.model.take(64).ifBlank { AiFolderSettings().model }
+            p[stringSetPreferencesKey("ai_excluded_folders")] = v.aiFolders.excludedFolders
             if (!v.autoAddNewApps && !v.aiFolders.enabled) p.remove(knownApps)
             p[bool("badges_enabled")] = v.badgesEnabled; p[str("badge_style")] = v.badgeStyle.name
             p[str("icon_pack")] = v.iconPack.takeIf { it.isEmpty() || validPackage(it) } ?: ""

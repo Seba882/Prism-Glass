@@ -259,6 +259,13 @@
     <string name="ai_suggestion_accept">Dodaj</string>
     <string name="ai_suggestion_other">Inny folder</string>
     <string name="ai_suggestion_skip">Pomiń</string>
+    <string name="ai_suggestion_review">Przejrzyj propozycje (%1$d)</string>
+    <string name="ai_review_accept">Dodaj zaznaczone</string>
+    <string name="ai_test">Testuj połączenie</string>
+    <string name="ai_test_running">Sprawdzanie…</string>
+    <string name="ai_test_ok">Połączenie działa: klucz i model są poprawne.</string>
+    <string name="ai_shared_folders">Foldery wysyłane do AI</string>
+    <string name="ai_shared_folders_hint">Wyłączone foldery (nazwa i ich aplikacje) nie trafiają do AI. Nowe aplikacje mogą do nich trafić tylko przez dopasowanie offline, np. folder nazwany jak producent.</string>
     <string name="ai_suggestion_accept_all">Dodaj wszystkie propozycje (%1$d)</string>
     <string name="ai_choose_folder">Wybierz folder</string>
     <string name="dock_visible">Pokaż dock</string>

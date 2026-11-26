@@ -19,9 +19,14 @@ import javax.crypto.spec.GCMParameterSpec
 class SecretStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("ai_secrets", Context.MODE_PRIVATE)
 
-    fun hasApiKey(): Boolean = prefs.contains(KEY)
+    fun hasApiKey(): Boolean = has(GEMINI_KEY)
+    fun apiKey(): String? = get(GEMINI_KEY)
+    fun setApiKey(value: String) = set(GEMINI_KEY, value)
+    fun clear() = clear(GEMINI_KEY)
 
-    fun apiKey(): String? = prefs.getString(KEY, null)?.let { stored ->
+    fun has(name: String): Boolean = prefs.contains(name)
+
+    fun get(name: String): String? = prefs.getString(name, null)?.let { stored ->
         runCatching {
             val bytes = Base64.decode(stored, Base64.NO_WRAP)
             val cipher = Cipher.getInstance(TRANSFORMATION)
@@ -30,18 +35,18 @@ class SecretStore(context: Context) {
         }.getOrNull()
     }
 
-    fun setApiKey(value: String) {
+    fun set(name: String, value: String) {
         val trimmed = value.trim()
-        require(trimmed.isNotEmpty() && trimmed.length <= 256)
+        require(trimmed.isNotEmpty() && trimmed.length <= 512 && trimmed.none { it.isISOControl() })
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key())
         val encrypted = cipher.iv + cipher.doFinal(trimmed.toByteArray(Charsets.UTF_8))
-        prefs.edit { putString(KEY, Base64.encodeToString(encrypted, Base64.NO_WRAP)) }
+        prefs.edit { putString(name, Base64.encodeToString(encrypted, Base64.NO_WRAP)) }
     }
 
-    fun clear() {
-        prefs.edit { remove(KEY) }
-        runCatching { KeyStore.getInstance(KEYSTORE).apply { load(null) }.deleteEntry(ALIAS) }
+    fun clear(name: String) {
+        prefs.edit { remove(name) }
+        if (prefs.all.isEmpty()) runCatching { KeyStore.getInstance(KEYSTORE).apply { load(null) }.deleteEntry(ALIAS) }
     }
 
     private fun key(): SecretKey {
@@ -55,11 +60,12 @@ class SecretStore(context: Context) {
         }.generateKey()
     }
 
-    private companion object {
-        const val KEYSTORE = "AndroidKeyStore"
-        const val ALIAS = "prism_ai_api_key"
-        const val KEY = "api_key"
-        const val TRANSFORMATION = "AES/GCM/NoPadding"
-        const val IV_BYTES = 12
+    companion object {
+        const val GEMINI_KEY = "api_key"
+        const val HA_TOKEN = "ha_token"
+        private const val KEYSTORE = "AndroidKeyStore"
+        private const val ALIAS = "prism_ai_api_key"
+        private const val TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val IV_BYTES = 12
     }
 }

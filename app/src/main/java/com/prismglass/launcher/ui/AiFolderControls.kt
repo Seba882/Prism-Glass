@@ -24,6 +24,9 @@ fun AiFolderControls(model: LauncherViewModel) {
     val ai = prefs.aiFolders
     val hasKey by model.hasAiKey.collectAsStateWithLifecycle()
     val status by model.aiStatus.collectAsStateWithLifecycle()
+    val test by model.aiTest.collectAsStateWithLifecycle()
+    val workspace by model.workspace.collectAsStateWithLifecycle()
+    val folders = workspace.layout?.items.orEmpty().filter { it.isFolder && !it.container.startsWith("folder:") }.sortedBy { it.title.lowercase() }
     var keyInput by remember { mutableStateOf("") }
     var endpoint by remember(ai.endpoint) { mutableStateOf(ai.endpoint) }
     var modelName by remember(ai.model) { mutableStateOf(ai.model) }
@@ -47,6 +50,16 @@ fun AiFolderControls(model: LauncherViewModel) {
             modifier = Modifier.testTag("aiKeySave")) { Text(stringResource(R.string.ai_key_save)) }
     }
     Text(stringResource(R.string.ai_key_hint), style = MaterialTheme.typography.bodySmall)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = model::testAi, enabled = hasKey && test?.first != true, modifier = Modifier.testTag("aiTest")) {
+            Text(stringResource(R.string.ai_test))
+        }
+        test?.let { (running, message) ->
+            if (running) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            Text(stringResource(message), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 6.dp),
+                color = if (!running && message != R.string.ai_test_ok) MaterialTheme.colorScheme.error else LocalContentColor.current)
+        }
+    }
     HorizontalDivider(Modifier.padding(vertical = 8.dp))
     Text(stringResource(R.string.ai_provider_title), style = MaterialTheme.typography.titleMedium)
     OutlinedTextField(endpoint, { endpoint = it.take(256) }, label = { Text(stringResource(R.string.ai_endpoint)) }, singleLine = true,
@@ -77,6 +90,17 @@ fun AiFolderControls(model: LauncherViewModel) {
         status.placed > 0 || status.suggested > 0 || status.error != null -> {
             Text(stringResource(R.string.ai_result, status.placed, status.suggested), style = MaterialTheme.typography.bodySmall)
             status.error?.let { Text(stringResource(it.messageRes()), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+        }
+    }
+    if (folders.isNotEmpty()) {
+        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        Text(stringResource(R.string.ai_shared_folders), style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.ai_shared_folders_hint), style = MaterialTheme.typography.bodySmall)
+        folders.forEach { folder ->
+            Toggle(folder.title, folder.id !in ai.excludedFolders, "aiShare:${folder.id}") { share ->
+                model.updatePreferences { p -> p.copy(aiFolders = p.aiFolders.copy(excludedFolders =
+                    if (share) p.aiFolders.excludedFolders - folder.id else p.aiFolders.excludedFolders + folder.id)) }
+            }
         }
     }
     Text(stringResource(R.string.ai_privacy), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
