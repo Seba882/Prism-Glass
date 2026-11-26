@@ -20,7 +20,7 @@ Wariant do testów: `fdroidDebug` (emulator arm64, API 31+).
 1. Zmiana nazwy – zrobione.
 2. Wybór koloru akcentu (`accentColor` w `LauncherPreferences`, `VioletTheme(mode, accent)`, `AccentPicker`) – zrobione.
 3. **Foldery z AI (Gemini)**: AI tylko dopisuje NOWE aplikacje do istniejących folderów użytkownika; rozlokowanych aplikacji nigdy nie przenosi. Wysoka pewność → od razu do folderu, niska → powiadomienie z propozycją. Offline: `ApplicationInfo.category` + podobieństwo do aplikacji w folderze. Podpiąć się pod istniejące `autoAddNewApps` (`LauncherViewModel`, `PreferencesRepository.knownApps`, `AppsRepository` `LauncherApps.Callback`). Interfejs `AppClassifier`, przycisk „Przypisz nieprzypisane”.
-4. **Pasek najczęstszych aplikacji** wysuwany z dołu nad dockiem (jak Microsoft Launcher) – w toku.
+4. **Pasek najczęstszych aplikacji** wysuwany z dołu nad dockiem (jak Microsoft Launcher) – zrobione: `apps/FrequentApps.kt` (ranking z wygasaniem, osobny DataStore `app_usage` poza kopią), `ui/FrequentAppsBar.kt`, ustawienia w sekcji Dock. Do rozważenia: `UsageStatsManager`.
 5. **Czat/głos z AI** (pl-PL): Gemini bezpośrednio albo `/api/conversation/process` Home Assistanta.
 
 ## Zasady AI

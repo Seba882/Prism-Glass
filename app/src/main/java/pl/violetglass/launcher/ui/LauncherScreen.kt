@@ -53,6 +53,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import pl.violetglass.launcher.R
 import pl.violetglass.launcher.apps.AppSearch
+import pl.violetglass.launcher.apps.LauncherApp
 import pl.violetglass.launcher.home.LauncherViewModel
 import pl.violetglass.launcher.workspace.*
 import pl.violetglass.launcher.pet.*
@@ -230,10 +231,18 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
         else {
             val app = apps[item.appKey]
             if (app == null) notify(unavailable)
-            else if (!model.repository.launch(app)) { model.refresh(); notify(launchError) }
+            else if (!model.launchApp(app)) { model.refresh(); notify(launchError) }
         }
     }
     val openMenu: (ItemPayload) -> Unit = { menu = it }
+    var frequentExpanded by rememberSaveable { mutableStateOf(false) }
+    val appUsage by model.appUsage.collectAsStateWithLifecycle()
+    val dockKeys = workspace.layout?.items?.filter { it.container == DOCK }?.mapNotNull { it.appKey }?.toSet() ?: emptySet()
+    val frequentApps = remember(appUsage, apps, prefs.frequentBar, prefs.hiddenApps, dockKeys) {
+        pl.violetglass.launcher.apps.FrequentApps.top(appUsage, System.currentTimeMillis(), prefs.frequentBar.count, apps.keys,
+            prefs.frequentBar.pinned, prefs.frequentBar.excluded + prefs.hiddenApps + dockKeys).mapNotNull { apps[it] }
+    }
+    val launchFrequent: (LauncherApp) -> Unit = { app -> if (!model.launchApp(app)) { model.refresh(); notify(launchError) } }
     val drawerCanDismiss by rememberUpdatedState(showApps && menu == null && drag == null && !editDrawerCategories)
     val dismissDrawer by rememberUpdatedState(closeDrawer)
     LaunchedEffect(showApps) {
@@ -509,7 +518,7 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
                                     else -> R.string.no_apps
                                 }), style = LocalTextStyle.current.copy(shadow = textShadow))
                                 else -> AppDrawer(visible, model.repository, state.revision, pageRegistry,
-                                    { if (!model.repository.launch(it)) { model.refresh(); notify(launchError) } },
+                                    { if (!model.launchApp(it)) { model.refresh(); notify(launchError) } },
                                     openMenu, Modifier.fillMaxSize(), gridState)
                             }
                         }
@@ -547,6 +556,9 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
                             }
                         }
                     }
+                    if (prefs.frequentBar.enabled && !landscape && placement == null) FrequentAppsBar(frequentApps, model.repository, state.revision,
+                        frequentExpanded, { frequentExpanded = it }, launchFrequent, prefs.frequentBar.count,
+                        labelTint(pl.violetglass.launcher.settings.LabelColor.AUTO, labelBackdrop))
                     if (prefs.dockVisible && !landscape) WorkspaceDock(layout, apps, model.repository, state.revision, pageRegistry, selected, placement != null, selectSlot, launch, openMenu, compact)
                     }
                     if (prefs.dockVisible && landscape) WorkspaceSideDock(layout, apps, model.repository, state.revision, pageRegistry, selected, placement != null, selectSlot, launch, openMenu)

@@ -195,6 +195,17 @@
     <string name="theme_light">Jasny</string>
     <string name="theme_dark">Ciemny</string>
     <string name="accent_color">Kolor akcentu</string>
+    <string name="frequent_bar">Najczęściej używane</string>
+    <string name="frequent_bar_enabled">Wysuwany pasek nad dockiem</string>
+    <string name="frequent_bar_count">Liczba aplikacji w pasku</string>
+    <string name="frequent_bar_pinned">Przypięte na stałe</string>
+    <string name="frequent_bar_excluded">Wykluczone z paska</string>
+    <string name="frequent_bar_clear">Wyczyść historię uruchomień</string>
+    <string name="frequent_bar_hint">Pasek uczy się na podstawie aplikacji uruchamianych z launchera. Historia zostaje na urządzeniu i nie trafia do kopii zapasowej. Aplikacje z docka i ukryte są pomijane. Przesuń uchwyt nad dockiem w górę, aby otworzyć pasek, w dół, aby go schować.</string>
+    <string name="frequent_bar_empty">Tu pojawią się najczęściej używane aplikacje</string>
+    <string name="frequent_bar_handle">Najczęściej używane aplikacje</string>
+    <string name="frequent_bar_expanded">rozwinięty</string>
+    <string name="frequent_bar_collapsed">zwinięty</string>
     <string name="dock_visible">Pokaż dock</string>
     <string name="dock_background">Tło docka</string>
     <string name="dock_height">Wysokość docka</string>

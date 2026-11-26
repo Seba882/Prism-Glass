@@ -28,6 +28,7 @@ import pl.violetglass.launcher.settings.*
 import pl.violetglass.launcher.gestures.SystemActions
 import kotlin.math.roundToInt
 
+private enum class FrequentPicker { PINNED, EXCLUDED }
 private enum class Section { DESKTOP, ICONS, DOCK, FOLDERS, DRAWER, SCREENS, PET, WALLPAPER, GLASS, PERFORMANCE, GESTURES, WIDGETS, HA, DISCOVER, BACKUP, ABOUT }
 @Composable
 private fun sectionLabel(section: Section) = stringResource(when(section) {
@@ -62,6 +63,7 @@ fun PersonalizationDialog(model: LauncherViewModel, apps: List<LauncherApp>, sys
     val pendingBundle by model.pendingWidget.collectAsStateWithLifecycle()
     var section by rememberSaveable { mutableStateOf(Section.entries.find { it.name == initialSection }) }
     var hidden by remember { mutableStateOf(false) }
+    var frequentPicker by remember { mutableStateOf<FrequentPicker?>(null) }
     var editingGesture by remember { mutableStateOf<DesktopGesture?>(null) }
     var pickingApp by remember { mutableStateOf<Pair<DesktopGesture, GestureAction>?>(null) }
     var pickingShortcut by remember { mutableStateOf<Pair<DesktopGesture, LauncherApp>?>(null) }
@@ -125,6 +127,14 @@ fun PersonalizationDialog(model: LauncherViewModel, apps: List<LauncherApp>, sys
                                 Toggle(stringResource(R.string.dock_visible), prefs.dockVisible, "dockVisible") { model.updatePreferences { p -> p.copy(dockVisible = it) } }
                                 Toggle(stringResource(R.string.dock_background), prefs.dockBackground, "dockBackground") { model.updatePreferences { p -> p.copy(dockBackground = it) } }
                                 SettingSlider(stringResource(R.string.dock_height), prefs.dockHeight, 72..140, "dockHeight") { model.updatePreferences { p -> p.copy(dockHeight = it) } }
+                                HorizontalDivider()
+                                Text(stringResource(R.string.frequent_bar), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
+                                Toggle(stringResource(R.string.frequent_bar_enabled), prefs.frequentBar.enabled, "frequentBarEnabled") { model.updatePreferences { p -> p.copy(frequentBar = p.frequentBar.copy(enabled = it)) } }
+                                NumberRow(stringResource(R.string.frequent_bar_count), prefs.frequentBar.count, FrequentBarSettings.COUNT_RANGE, "frequentBarCount") { model.updatePreferences { p -> p.copy(frequentBar = p.frequentBar.copy(count = it)) } }
+                                TextButton(onClick = { frequentPicker = FrequentPicker.PINNED }, modifier = Modifier.testTag("frequentPinned")) { Text(stringResource(R.string.frequent_bar_pinned)) }
+                                TextButton(onClick = { frequentPicker = FrequentPicker.EXCLUDED }, modifier = Modifier.testTag("frequentExcluded")) { Text(stringResource(R.string.frequent_bar_excluded)) }
+                                TextButton(onClick = model::clearAppUsage, modifier = Modifier.testTag("frequentClear")) { Text(stringResource(R.string.frequent_bar_clear)) }
+                                Text(stringResource(R.string.frequent_bar_hint), style = MaterialTheme.typography.bodySmall)
                             }
                             Section.FOLDERS -> NumberRow(stringResource(R.string.folder_columns), prefs.folderColumns, 3..6, "folderColumns") { model.updatePreferences { p -> p.copy(folderColumns = it) } }
                             Section.DRAWER -> {
@@ -198,6 +208,17 @@ fun PersonalizationDialog(model: LauncherViewModel, apps: List<LauncherApp>, sys
     }
     if (hidden) AppSelectionDialog(apps, stringResource(R.string.hide_apps), { hidden = false }, selected = prefs.hiddenApps,
         onToggle = { app -> model.updatePreferences { p -> p.copy(hiddenApps = if (app.key in p.hiddenApps) p.hiddenApps - app.key else p.hiddenApps + app.key) } })
+    frequentPicker?.let { picker ->
+        val pinned = picker == FrequentPicker.PINNED
+        val current = if (pinned) prefs.frequentBar.pinned else prefs.frequentBar.excluded
+        AppSelectionDialog(apps, stringResource(if (pinned) R.string.frequent_bar_pinned else R.string.frequent_bar_excluded), { frequentPicker = null },
+            selected = current, onToggle = { app -> model.updatePreferences { p ->
+                val bar = p.frequentBar
+                fun Set<String>.toggle() = if (app.key in this) this - app.key else this + app.key
+                p.copy(frequentBar = if (pinned) bar.copy(pinned = bar.pinned.toggle(), excluded = bar.excluded - app.key)
+                    else bar.copy(excluded = bar.excluded.toggle(), pinned = bar.pinned - app.key))
+            } })
+    }
     editingGesture?.let { gesture ->
         GlassAlertDialog(onDismissRequest = { editingGesture = null }, title = { Text(gestureLabel(gesture)) }, text = {
             Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {

@@ -38,6 +38,7 @@ import kotlinx.coroutines.sync.withLock
 import pl.violetglass.launcher.workspace.*
 import pl.violetglass.launcher.apps.AppsRepository
 import pl.violetglass.launcher.apps.LauncherApp
+import pl.violetglass.launcher.apps.appUsageDataStore
 
 data class AppsState(val apps: List<LauncherApp> = emptyList(), val loading: Boolean = true, val failed: Boolean = false, val revision: Long = 0)
 
@@ -121,6 +122,18 @@ class LauncherViewModel(application: Application, private val savedStateHandle: 
     // Retained across configuration changes, deliberately fresh after process death.
     var hasHostedActivity = false
     val repository = AppsRepository(application)
+    val usageRepository = pl.violetglass.launcher.apps.AppUsageRepository(application.appUsageDataStore)
+    val appUsage = usageRepository.data.catch { error -> if (error is CancellationException) throw error; emit(emptyMap()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+    /** Launches an app and counts it for the frequent apps bar. */
+    fun launchApp(app: LauncherApp): Boolean = repository.launch(app).also { launched ->
+        if (launched) viewModelScope.launch {
+            try { usageRepository.record(app.key) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) {}
+        }
+    }
+    fun clearAppUsage() { viewModelScope.launch {
+        try { usageRepository.clear() } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) {}
+    } }
     val layoutRepository = LayoutRepository(LayoutDatabase.get(application))
     private val restartLayout = MutableStateFlow(0)
     private val edits = Mutex()
