@@ -259,6 +259,7 @@
     <string name="ai_suggestion_accept">Dodaj</string>
     <string name="ai_suggestion_other">Inny folder</string>
     <string name="ai_suggestion_skip">Pomiń</string>
+    <string name="ai_suggestion_accept_all">Dodaj wszystkie propozycje (%1$d)</string>
     <string name="ai_choose_folder">Wybierz folder</string>
     <string name="dock_visible">Pokaż dock</string>
     <string name="dock_background">Tło docka</string>

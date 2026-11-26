@@ -578,7 +578,7 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
                         }
                     }
                     if (folderSuggestions.isNotEmpty() && placement == null) FolderSuggestionCard(folderSuggestions, layout, apps,
-                        model.repository, state.revision, model::acceptSuggestion, model::dismissSuggestion)
+                        model.repository, state.revision, model::acceptSuggestion, model::dismissSuggestion, model::acceptAllSuggestions)
                     if (prefs.dockVisible && !landscape) WorkspaceDock(layout, apps, model.repository, state.revision, pageRegistry, selected, placement != null, selectSlot, launch, openMenu, compact)
                     }
                     if (prefs.dockVisible && landscape) WorkspaceSideDock(layout, apps, model.repository, state.revision, pageRegistry, selected, placement != null, selectSlot, launch, openMenu)

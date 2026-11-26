@@ -335,6 +335,15 @@ class LauncherViewModel(application: Application, private val savedStateHandle: 
         mutableSuggestions.value = mutableSuggestions.value.filterNot { it.appKey == suggestion.appKey }
         editLayout { LayoutEngine.addAppToFolder(it, suggestion.appKey, suggestion.label, folderId) }
     }
+    /** Accepts every pending proposal in one layout edit. */
+    fun acceptAllSuggestions() {
+        val all = mutableSuggestions.value
+        if (all.isEmpty()) return
+        mutableSuggestions.value = emptyList()
+        editLayout { start ->
+            all.fold(start) { layout, s -> runCatching { LayoutEngine.addAppToFolder(layout, s.appKey, s.label, s.folderId) }.getOrDefault(layout) }
+        }
+    }
     fun dismissSuggestion(suggestion: FolderSuggestion) {
         mutableSuggestions.value = mutableSuggestions.value.filterNot { it.appKey == suggestion.appKey }
         viewModelScope.launch {

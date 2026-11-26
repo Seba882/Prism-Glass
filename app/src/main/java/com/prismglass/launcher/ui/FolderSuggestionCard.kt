@@ -23,6 +23,7 @@ fun FolderSuggestionCard(
     suggestions: List<FolderSuggestion>, layout: LayoutState, apps: Map<String, LauncherApp>,
     repository: AppsRepository, revision: Long,
     onAccept: (FolderSuggestion, String) -> Unit, onDismiss: (FolderSuggestion) -> Unit,
+    onAcceptAll: () -> Unit = {},
 ) {
     val current = suggestions.firstOrNull() ?: return
     var choosing by remember(current.appKey) { mutableStateOf(false) }
@@ -35,6 +36,9 @@ fun FolderSuggestionCard(
                     Text(stringResource(R.string.ai_suggestion_body, current.folderTitle), style = MaterialTheme.typography.bodySmall)
                 }
                 if (suggestions.size > 1) Text("+${suggestions.size - 1}", style = MaterialTheme.typography.labelMedium)
+            }
+            if (suggestions.size > 1) TextButton(onClick = onAcceptAll, modifier = Modifier.testTag("suggestionAcceptAll")) {
+                Text(stringResource(R.string.ai_suggestion_accept_all, suggestions.size))
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = { onDismiss(current) }, modifier = Modifier.testTag("suggestionSkip")) { Text(stringResource(R.string.ai_suggestion_skip)) }
