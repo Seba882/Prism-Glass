@@ -5,10 +5,10 @@ plugins {
 }
 
 android {
-    namespace = "pl.violetglass.launcher"
+    namespace = "com.prismglass.launcher"
     compileSdk = 37
     defaultConfig {
-        applicationId = "it.cichocki.prism"
+        applicationId = "com.prismglass.launcher"
         minSdk = 31
         targetSdk = 37
         versionCode = 57

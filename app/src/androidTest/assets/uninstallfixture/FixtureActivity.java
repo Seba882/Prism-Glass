@@ -1,4 +1,4 @@
-package pl.violetglass.uninstallfixture;
+package com.prismglass.uninstallfixture;
 public final class FixtureActivity extends android.app.Activity {
     @Override public void onCreate(android.os.Bundle state) {
         super.onCreate(state);

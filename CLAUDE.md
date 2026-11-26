@@ -1,11 +1,13 @@
-# Prism Launcher – wskazówki dla Claude
+# Prism Glass – wskazówki dla Claude
 
 Odpowiadaj po polsku. UI aplikacji jest po polsku (`res/values/strings.xml`).
 
 ## Projekt
-Fork launchera **Violet Glass** (Lordunio, Apache 2.0, Kotlin + Compose) rozwijany jako **Prism Launcher**.
+Fork launchera **Violet Glass** (Lordunio, Apache 2.0, Kotlin + Compose) rozwijany jako **Prism Glass**.
 - Oryginał: https://github.com/Lordunio/Violet-Glass, fork: https://github.com/Seba882/Violet-Glass.
-- `applicationId` = `it.cichocki.prism`. Namespace i pakiety Kotlin (`pl.violetglass.launcher`) zostają bez zmian, żeby łatwiej łączyć zmiany z upstreamu.
+- `applicationId`, namespace i pakiety Kotlin: `com.prismglass.launcher` (pełna zmiana nazwy; zmiany z upstreamu trzeba przenosić ręcznie / cherry-pick z poprawką ścieżek).
+- Kopie zapasowe: zapis w formacie `prism-glass-backup`, odczyt też `violet-glass-backup` (import z Violet Glass).
+- „Violet” zostaje tylko jako nazwa koloru (`LabelColor.VIOLET`, `AccentPalette.VIOLET`) i w informacji o pochodzeniu.
 - `LICENSE` i informacja o pochodzeniu (README, sekcja „Informacje o aplikacji”) muszą zostać.
 
 ## Budowanie
@@ -18,7 +20,7 @@ Wariant do testów: `fdroidDebug` (emulator arm64, API 31+).
 
 ## Plan
 1. Zmiana nazwy – zrobione.
-2. Wybór koloru akcentu (`accentColor` w `LauncherPreferences`, `VioletTheme(mode, accent)`, `AccentPicker`) – zrobione.
+2. Wybór koloru akcentu (`accentColor` w `LauncherPreferences`, `PrismTheme(mode, accent)`, `AccentPicker`) – zrobione.
 3. **Foldery z AI (Gemini)**: AI tylko dopisuje NOWE aplikacje do istniejących folderów użytkownika; rozlokowanych aplikacji nigdy nie przenosi. Wysoka pewność → od razu do folderu, niska → powiadomienie z propozycją. Offline: `ApplicationInfo.category` + podobieństwo do aplikacji w folderze. Podpiąć się pod istniejące `autoAddNewApps` (`LauncherViewModel`, `PreferencesRepository.knownApps`, `AppsRepository` `LauncherApps.Callback`). Interfejs `AppClassifier`, przycisk „Przypisz nieprzypisane”.
 4. **Pasek najczęstszych aplikacji** wysuwany z dołu nad dockiem (jak Microsoft Launcher) – zrobione: `apps/FrequentApps.kt` (ranking z wygasaniem, osobny DataStore `app_usage` poza kopią), `ui/FrequentAppsBar.kt`, ustawienia w sekcji Dock. Do rozważenia: `UsageStatsManager`.
 5. **Czat/głos z AI** (pl-PL): Gemini bezpośrednio albo `/api/conversation/process` Home Assistanta.
@@ -28,7 +30,7 @@ Wariant do testów: `fdroidDebug` (emulator arm64, API 31+).
 - **Klucz API nigdy w kodzie ani w repo** – tylko DataStore/EncryptedSharedPreferences.
 - Do AI wysyłamy tylko nazwy aplikacji, pakiety i nazwy folderów.
 
-## Mapa kodu (`app/src/main/java/pl/violetglass/launcher/`)
+## Mapa kodu (`app/src/main/java/com/prismglass/launcher/`)
 - Foldery: `workspace/LayoutModel.kt` (`folderContainer(id)` = `"folder:$id"`, `LayoutState.children`), `workspace/LayoutEngine.kt`, `workspace/LayoutRepository.kt`.
 - `settings/DrawerCategories.kt` to filtry szuflady, NIE foldery – nie ruszać przy kroku 3.
 - Dock: `ui/LauncherScreen.kt` (`WorkspaceDock`), ustawienia: `ui/PersonalizationDialog.kt`.
