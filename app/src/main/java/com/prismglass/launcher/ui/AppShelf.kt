@@ -17,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -33,22 +34,22 @@ import com.prismglass.launcher.apps.LauncherApp
 import com.prismglass.launcher.settings.GlassTarget
 
 /**
- * Row of most used apps that slides out above the dock (Microsoft Launcher style).
- * The handle opens it with a tap or an upward swipe and closes it with a downward swipe.
+ * User-chosen apps in 1–2 rows at the very bottom of the home screen (Microsoft Launcher style).
+ * The handle opens the shelf with a tap or an upward swipe and closes it with a downward swipe.
  */
 @Composable
-fun FrequentAppsBar(
+fun AppShelf(
     apps: List<LauncherApp>, repository: AppsRepository, revision: Long,
     expanded: Boolean, onExpandedChange: (Boolean) -> Unit, onLaunch: (LauncherApp) -> Unit,
-    slots: Int, handleColor: androidx.compose.ui.graphics.Color,
+    rows: Int, columns: Int, handleColor: Color,
     onMenu: (LauncherApp) -> Unit = {},
 ) {
     val prefs = LocalLauncherPreferences.current
-    val handleLabel = stringResource(R.string.frequent_bar_handle)
+    val handleLabel = stringResource(R.string.shelf_handle)
     val optionsLabel = stringResource(R.string.item_options)
-    val state = stringResource(if (expanded) R.string.frequent_bar_expanded else R.string.frequent_bar_collapsed)
+    val state = stringResource(if (expanded) R.string.shelf_expanded else R.string.shelf_collapsed)
     Column(Modifier.fillMaxWidth()) {
-        Box(Modifier.fillMaxWidth().height(32.dp).testTag("frequentHandle")
+        Box(Modifier.fillMaxWidth().height(32.dp).testTag("shelfHandle")
             .semantics { contentDescription = handleLabel; stateDescription = state }
             .pointerInput(expanded) {
                 var distance = 0f
@@ -63,24 +64,30 @@ fun FrequentAppsBar(
             Box(Modifier.size(width = if (expanded) 28.dp else 40.dp, height = 4.dp)
                 .background(handleColor.copy(alpha = .75f), RoundedCornerShape(2.dp)))
         }
-        AnimatedVisibility(expanded, enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
-            exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut()) {
-            GlassSurface(GlassTarget.DOCK, Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp).testTag("frequentBar")) {
+        AnimatedVisibility(expanded, enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+            exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()) {
+            GlassSurface(GlassTarget.DOCK, Modifier.fillMaxWidth().padding(horizontal = 4.dp).padding(bottom = 4.dp).testTag("appShelf")) {
                 if (apps.isEmpty()) {
-                    Text(stringResource(R.string.frequent_bar_empty), Modifier.fillMaxWidth().padding(16.dp),
+                    Text(stringResource(R.string.shelf_empty), Modifier.fillMaxWidth().padding(16.dp),
                         style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
-                } else Row(Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 4.dp)) {
-                    repeat(slots) { index ->
-                        val app = apps.getOrNull(index)
-                        Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
-                            if (app != null) Column(Modifier.fillMaxWidth()
-                                .combinedClickable(onLongClickLabel = optionsLabel, onLongClick = { onMenu(app) }) { onLaunch(app) }
-                                .semantics { if (!prefs.labels) contentDescription = app.label }.testTag("frequent:${app.key}"),
-                                horizontalAlignment = Alignment.CenterHorizontally) {
-                                AppIcon(app, app.label, repository, revision, minOf(prefs.iconSize, 48).dp)
-                                if (prefs.labels) Text(app.label, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    fontSize = minOf(prefs.labelSize, 12).sp, color = LocalContentColor.current,
-                                    modifier = Modifier.padding(top = 3.dp, start = 2.dp, end = 2.dp))
+                } else Column(Modifier.fillMaxWidth().padding(vertical = 6.dp, horizontal = 4.dp)) {
+                    val visible = apps.take(rows * columns)
+                    val usedRows = ((visible.size + columns - 1) / columns).coerceIn(1, rows)
+                    repeat(usedRows) { row ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                            repeat(columns) { column ->
+                                val app = visible.getOrNull(row * columns + column)
+                                Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
+                                    if (app != null) Column(Modifier.fillMaxWidth()
+                                        .combinedClickable(onLongClickLabel = optionsLabel, onLongClick = { onMenu(app) }) { onLaunch(app) }
+                                        .semantics { if (!prefs.labels) contentDescription = app.label }.testTag("shelf:${app.key}"),
+                                        horizontalAlignment = Alignment.CenterHorizontally) {
+                                        AppIcon(app, app.label, repository, revision, minOf(prefs.iconSize, 48).dp)
+                                        if (prefs.labels) Text(app.label, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            fontSize = minOf(prefs.labelSize, 12).sp, color = LocalContentColor.current,
+                                            modifier = Modifier.padding(top = 3.dp, start = 2.dp, end = 2.dp))
+                                    }
+                                }
                             }
                         }
                     }

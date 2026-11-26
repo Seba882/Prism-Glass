@@ -12,6 +12,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -28,7 +29,6 @@ import com.prismglass.launcher.settings.*
 import com.prismglass.launcher.gestures.SystemActions
 import kotlin.math.roundToInt
 
-private enum class FrequentPicker { PINNED, EXCLUDED }
 private enum class Section { DESKTOP, ICONS, DOCK, FOLDERS, AI_FOLDERS, DRAWER, SCREENS, PET, WALLPAPER, GLASS, PERFORMANCE, GESTURES, WIDGETS, HA, DISCOVER, BACKUP, ABOUT }
 @Composable
 private fun sectionLabel(section: Section) = stringResource(when(section) {
@@ -63,7 +63,7 @@ fun PersonalizationDialog(model: LauncherViewModel, apps: List<LauncherApp>, sys
     val pendingBundle by model.pendingWidget.collectAsStateWithLifecycle()
     var section by rememberSaveable { mutableStateOf(Section.entries.find { it.name == initialSection }) }
     var hidden by remember { mutableStateOf(false) }
-    var frequentPicker by remember { mutableStateOf<FrequentPicker?>(null) }
+    var shelfPicker by remember { mutableStateOf(false) }
     var editingGesture by remember { mutableStateOf<DesktopGesture?>(null) }
     var pickingApp by remember { mutableStateOf<Pair<DesktopGesture, GestureAction>?>(null) }
     var pickingShortcut by remember { mutableStateOf<Pair<DesktopGesture, LauncherApp>?>(null) }
@@ -128,13 +128,19 @@ fun PersonalizationDialog(model: LauncherViewModel, apps: List<LauncherApp>, sys
                                 Toggle(stringResource(R.string.dock_background), prefs.dockBackground, "dockBackground") { model.updatePreferences { p -> p.copy(dockBackground = it) } }
                                 SettingSlider(stringResource(R.string.dock_height), prefs.dockHeight, 72..140, "dockHeight") { model.updatePreferences { p -> p.copy(dockHeight = it) } }
                                 HorizontalDivider()
-                                Text(stringResource(R.string.frequent_bar), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
-                                Toggle(stringResource(R.string.frequent_bar_enabled), prefs.frequentBar.enabled, "frequentBarEnabled") { model.updatePreferences { p -> p.copy(frequentBar = p.frequentBar.copy(enabled = it)) } }
-                                NumberRow(stringResource(R.string.frequent_bar_count), prefs.frequentBar.count, FrequentBarSettings.COUNT_RANGE, "frequentBarCount") { model.updatePreferences { p -> p.copy(frequentBar = p.frequentBar.copy(count = it)) } }
-                                TextButton(onClick = { frequentPicker = FrequentPicker.PINNED }, modifier = Modifier.testTag("frequentPinned")) { Text(stringResource(R.string.frequent_bar_pinned)) }
-                                TextButton(onClick = { frequentPicker = FrequentPicker.EXCLUDED }, modifier = Modifier.testTag("frequentExcluded")) { Text(stringResource(R.string.frequent_bar_excluded)) }
-                                TextButton(onClick = model::clearAppUsage, modifier = Modifier.testTag("frequentClear")) { Text(stringResource(R.string.frequent_bar_clear)) }
-                                Text(stringResource(R.string.frequent_bar_hint), style = MaterialTheme.typography.bodySmall)
+                                Text(stringResource(R.string.shelf), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
+                                Toggle(stringResource(R.string.shelf_enabled), prefs.shelf.enabled, "shelfEnabled") { model.updatePreferences { p -> p.copy(shelf = p.shelf.copy(enabled = it)) } }
+                                Text(stringResource(R.string.shelf_rows), style = MaterialTheme.typography.titleSmall)
+                                ShelfSettings.ROWS.forEach { rows ->
+                                    RadioRow(pluralStringResource(R.plurals.shelf_rows_value, rows, rows), prefs.shelf.rows == rows, "shelfRows:$rows") {
+                                        model.updatePreferences { p -> p.copy(shelf = p.shelf.copy(rows = rows)) }
+                                    }
+                                }
+                                NumberRow(stringResource(R.string.shelf_columns), prefs.shelf.columns, ShelfSettings.COLUMNS, "shelfColumns") { model.updatePreferences { p -> p.copy(shelf = p.shelf.copy(columns = it)) } }
+                                TextButton(onClick = { shelfPicker = true }, modifier = Modifier.testTag("shelfPick")) {
+                                    Text(stringResource(R.string.shelf_choose, prefs.shelf.apps.size, ShelfSettings.MAX_APPS))
+                                }
+                                Text(stringResource(R.string.shelf_hint), style = MaterialTheme.typography.bodySmall)
                             }
                             Section.FOLDERS -> NumberRow(stringResource(R.string.folder_columns), prefs.folderColumns, 3..6, "folderColumns") { model.updatePreferences { p -> p.copy(folderColumns = it) } }
                             Section.AI_FOLDERS -> AiFolderControls(model)
@@ -209,17 +215,8 @@ fun PersonalizationDialog(model: LauncherViewModel, apps: List<LauncherApp>, sys
     }
     if (hidden) AppSelectionDialog(apps, stringResource(R.string.hide_apps), { hidden = false }, selected = prefs.hiddenApps,
         onToggle = { app -> model.updatePreferences { p -> p.copy(hiddenApps = if (app.key in p.hiddenApps) p.hiddenApps - app.key else p.hiddenApps + app.key) } })
-    frequentPicker?.let { picker ->
-        val pinned = picker == FrequentPicker.PINNED
-        val current = if (pinned) prefs.frequentBar.pinned else prefs.frequentBar.excluded
-        AppSelectionDialog(apps, stringResource(if (pinned) R.string.frequent_bar_pinned else R.string.frequent_bar_excluded), { frequentPicker = null },
-            selected = current, onToggle = { app -> model.updatePreferences { p ->
-                val bar = p.frequentBar
-                fun Set<String>.toggle() = if (app.key in this) this - app.key else this + app.key
-                p.copy(frequentBar = if (pinned) bar.copy(pinned = bar.pinned.toggle(), excluded = bar.excluded - app.key)
-                    else bar.copy(excluded = bar.excluded.toggle(), pinned = bar.pinned - app.key))
-            } })
-    }
+    if (shelfPicker) AppSelectionDialog(apps, stringResource(R.string.shelf), { shelfPicker = false }, selected = prefs.shelf.apps.toSet(),
+        onToggle = { app -> model.updatePreferences { p -> p.copy(shelf = p.shelf.toggle(app.key)) } })
     editingGesture?.let { gesture ->
         GlassAlertDialog(onDismissRequest = { editingGesture = null }, title = { Text(gestureLabel(gesture)) }, text = {
             Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {

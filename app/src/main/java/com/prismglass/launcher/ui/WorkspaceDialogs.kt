@@ -31,6 +31,7 @@ fun ItemMenu(payload: ItemPayload, isFolder: Boolean, onDismiss: () -> Unit,
     onAdd: (String) -> Unit, onMove: () -> Unit, onRename: () -> Unit, onRemove: () -> Unit,
     onIcon: () -> Unit = {},
     onUninstall: (() -> Unit)? = null,
+    inShelf: Boolean? = null, onToggleShelf: () -> Unit = {},
     onResizeFolder: (() -> Unit)? = null,
     expandedFolder: Boolean = false,
 ) {
@@ -42,6 +43,9 @@ fun ItemMenu(payload: ItemPayload, isFolder: Boolean, onDismiss: () -> Unit,
             if (payload.itemId == null) {
                 TextButton(onClick = { onAdd("home"); onDismiss() }, enabled = !locked, modifier = Modifier.testTag("addHome")) { Text(stringResource(R.string.add_home)) }
                 TextButton(onClick = { onAdd(DOCK); onDismiss() }, enabled = !locked, modifier = Modifier.testTag("addDock")) { Text(stringResource(R.string.add_dock)) }
+            }
+            if (inShelf != null) TextButton(onClick = { onToggleShelf(); onDismiss() }, modifier = Modifier.testTag("toggleShelf")) {
+                Text(stringResource(if (inShelf) R.string.shelf_remove else R.string.shelf_add))
             }
             TextButton(onClick = { onMove(); onDismiss() }, enabled = !locked, modifier = Modifier.testTag("moveItem")) { Text(stringResource(R.string.move_item)) }
             if (payload.itemId != null) {

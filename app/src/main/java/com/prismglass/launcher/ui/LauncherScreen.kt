@@ -231,19 +231,14 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
         else {
             val app = apps[item.appKey]
             if (app == null) notify(unavailable)
-            else if (!model.launchApp(app)) { model.refresh(); notify(launchError) }
+            else if (!model.repository.launch(app)) { model.refresh(); notify(launchError) }
         }
     }
     val openMenu: (ItemPayload) -> Unit = { menu = it }
-    var frequentExpanded by rememberSaveable { mutableStateOf(false) }
-    val appUsage by model.appUsage.collectAsStateWithLifecycle()
-    val dockKeys = remember(layout) { layout?.items?.filter { it.container == DOCK }?.mapNotNull { it.appKey }?.toSet() ?: emptySet() }
-    val frequentApps = remember(appUsage, apps, prefs.frequentBar, prefs.hiddenApps, dockKeys) {
-        com.prismglass.launcher.apps.FrequentApps.top(appUsage, System.currentTimeMillis(), prefs.frequentBar.count, apps.keys,
-            prefs.frequentBar.pinned, prefs.frequentBar.excluded + prefs.hiddenApps + dockKeys).mapNotNull { apps[it] }
-    }
+    var shelfExpanded by rememberSaveable { mutableStateOf(false) }
+    val shelfApps = remember(prefs.shelf, apps, prefs.hiddenApps) { prefs.shelf.apps.filter { it !in prefs.hiddenApps }.mapNotNull { apps[it] } }
     val folderSuggestions by model.folderSuggestions.collectAsStateWithLifecycle()
-    val launchFrequent: (LauncherApp) -> Unit = { app -> if (!model.launchApp(app)) { model.refresh(); notify(launchError) } }
+    val launchShelf: (LauncherApp) -> Unit = { app -> if (!model.repository.launch(app)) { model.refresh(); notify(launchError) } }
     val drawerCanDismiss by rememberUpdatedState(showApps && menu == null && drag == null && !editDrawerCategories)
     val dismissDrawer by rememberUpdatedState(closeDrawer)
     LaunchedEffect(showApps) {
@@ -519,7 +514,7 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
                                     else -> R.string.no_apps
                                 }), style = LocalTextStyle.current.copy(shadow = textShadow))
                                 else -> AppDrawer(visible, model.repository, state.revision, pageRegistry,
-                                    { if (!model.launchApp(it)) { model.refresh(); notify(launchError) } },
+                                    { if (!model.repository.launch(it)) { model.refresh(); notify(launchError) } },
                                     openMenu, Modifier.fillMaxSize(), gridState)
                             }
                         }
@@ -559,16 +554,20 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
                     }
                     if (folderSuggestions.isNotEmpty() && placement == null) FolderSuggestionCard(folderSuggestions, layout, apps,
                         model.repository, state.revision, model::acceptSuggestion, model::dismissSuggestion)
-                    if (prefs.frequentBar.enabled && !landscape && placement == null) FrequentAppsBar(frequentApps, model.repository, state.revision,
-                        frequentExpanded, { frequentExpanded = it }, launchFrequent, prefs.frequentBar.count,
-                        labelTint(com.prismglass.launcher.settings.LabelColor.AUTO, labelBackdrop),
-                        onMenu = { app -> openMenu(ItemPayload(appKey = app.key, title = app.label)) })
                     if (prefs.dockVisible && !landscape) WorkspaceDock(layout, apps, model.repository, state.revision, pageRegistry, selected, placement != null, selectSlot, launch, openMenu, compact)
                     }
                     if (prefs.dockVisible && landscape) WorkspaceSideDock(layout, apps, model.repository, state.revision, pageRegistry, selected, placement != null, selectSlot, launch, openMenu)
                     }
                 }
-                if (!drawerHere) {
+                // The app shelf sits at the very bottom, below the dock. It takes over the bottom
+                // swipe strip only while a desktop swipe-up still opens the app drawer.
+                val showShelf = !drawerHere && layout != null && prefs.shelf.enabled && !landscape && placement == null
+                if (showShelf) AppShelf(shelfApps, model.repository, state.revision,
+                    shelfExpanded, { shelfExpanded = it }, launchShelf, prefs.shelf.rows, prefs.shelf.columns,
+                    labelTint(com.prismglass.launcher.settings.LabelColor.AUTO, labelBackdrop),
+                    onMenu = { app -> openMenu(ItemPayload(appKey = app.key, title = app.label)) })
+                val swipeUpOpensApps = prefs.gestures[com.prismglass.launcher.settings.DesktopGesture.SWIPE_UP]?.action == com.prismglass.launcher.settings.GestureAction.APPS
+                if (!drawerHere && !(showShelf && swipeUpOpensApps)) {
                     val openAppsLabel = stringResource(R.string.open_apps_gesture)
                     Box(Modifier.fillMaxWidth().height(24.dp).testTag("appDrawerGestureArea")
                         .semantics { contentDescription = openAppsLabel; onClick(openAppsLabel) { showApps = true; true }
@@ -692,6 +691,8 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
                 expandedFolder = item?.isExpandedFolder == true,
                 onUninstall = apps[payload.appKey]?.takeIf { model.repository.canUninstall(it) }?.let { app -> ({ systemActions.uninstall(app) }) },
                 onIcon = { editingIcon = payload },
+                inShelf = payload.appKey?.takeIf { item?.isFolder != true }?.let { it in prefs.shelf },
+                onToggleShelf = { payload.appKey?.let { key -> model.updatePreferences { p -> p.copy(shelf = p.shelf.toggle(key)) } } },
                 onAdd = { container -> model.add(payload, if (container == "home") pageContainer(desktopPage) else container) },
                 onMove = { placement = payload; showApps = false; folderId = null },
                 onRename = { rename = item },

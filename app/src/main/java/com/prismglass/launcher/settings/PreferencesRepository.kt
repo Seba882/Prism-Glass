@@ -36,7 +36,7 @@ data class LauncherPreferences(
     val autoAddNewApps: Boolean = false,
     val petGameEnabled: Boolean = false,
     val accentColor: Int = AccentPalette.DEFAULT,
-    val frequentBar: FrequentBarSettings = FrequentBarSettings(),
+    val shelf: ShelfSettings = ShelfSettings(),
     val aiFolders: AiFolderSettings = AiFolderSettings(),
 )
 /** Non-secret AI options. The API key is kept separately in [com.prismglass.launcher.ai.SecretStore]. */
@@ -45,10 +45,6 @@ data class AiFolderSettings(
     val endpoint: String = com.prismglass.launcher.ai.GeminiClassifier.DEFAULT_ENDPOINT,
     val model: String = com.prismglass.launcher.ai.GeminiClassifier.DEFAULT_MODEL,
 )
-data class FrequentBarSettings(
-    val enabled: Boolean = true, val count: Int = 5,
-    val pinned: Set<String> = emptySet(), val excluded: Set<String> = emptySet(),
-) { companion object { val COUNT_RANGE = 3..8 } }
 fun defaultGestures() = DesktopGesture.entries.associateWith {
     GestureBinding(when (it) {
         DesktopGesture.SWIPE_UP -> GestureAction.APPS
@@ -95,11 +91,11 @@ class PreferencesRepository(private val store: DataStore<Preferences>) {
             autoAddNewApps = p[bool("auto_add_new_apps")] ?: false,
             petGameEnabled = p[bool("pet_game_enabled")] ?: false,
             accentColor = AccentPalette.opaque(p[int("accent_color")] ?: AccentPalette.DEFAULT),
-            frequentBar = FrequentBarSettings(
-                enabled = p[bool("frequent_bar_enabled")] ?: true,
-                count = (p[int("frequent_bar_count")] ?: 5).coerceIn(FrequentBarSettings.COUNT_RANGE),
-                pinned = p[stringSetPreferencesKey("frequent_bar_pinned")] ?: emptySet(),
-                excluded = p[stringSetPreferencesKey("frequent_bar_excluded")] ?: emptySet()),
+            shelf = ShelfSettings(
+                enabled = p[bool("shelf_enabled")] ?: true,
+                rows = (p[int("shelf_rows")] ?: 1).coerceIn(ShelfSettings.ROWS),
+                columns = (p[int("shelf_columns")] ?: 5).coerceIn(ShelfSettings.COLUMNS),
+                apps = ShelfSettings.decode(p[stringSetPreferencesKey("shelf_apps")] ?: emptySet())),
             aiFolders = AiFolderSettings(
                 enabled = p[bool("ai_folders_enabled")] ?: false,
                 offlineOnly = p[bool("ai_offline_only")] ?: false,
@@ -153,10 +149,10 @@ class PreferencesRepository(private val store: DataStore<Preferences>) {
             p[bool("auto_add_new_apps")] = v.autoAddNewApps
             p[bool("pet_game_enabled")] = v.petGameEnabled
             p[int("accent_color")] = AccentPalette.opaque(v.accentColor)
-            p[bool("frequent_bar_enabled")] = v.frequentBar.enabled
-            p[int("frequent_bar_count")] = v.frequentBar.count.coerceIn(FrequentBarSettings.COUNT_RANGE)
-            p[stringSetPreferencesKey("frequent_bar_pinned")] = v.frequentBar.pinned
-            p[stringSetPreferencesKey("frequent_bar_excluded")] = v.frequentBar.excluded
+            p[bool("shelf_enabled")] = v.shelf.enabled
+            p[int("shelf_rows")] = v.shelf.rows.coerceIn(ShelfSettings.ROWS)
+            p[int("shelf_columns")] = v.shelf.columns.coerceIn(ShelfSettings.COLUMNS)
+            p[stringSetPreferencesKey("shelf_apps")] = ShelfSettings.encode(v.shelf.apps)
             p[bool("ai_folders_enabled")] = v.aiFolders.enabled
             p[bool("ai_offline_only")] = v.aiFolders.offlineOnly
             p[str("ai_endpoint")] = v.aiFolders.endpoint.take(256).ifBlank { AiFolderSettings().endpoint }
