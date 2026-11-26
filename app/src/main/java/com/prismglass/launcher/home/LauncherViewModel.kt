@@ -281,6 +281,63 @@ class LauncherViewModel(application: Application, private val savedStateHandle: 
     private val mutableAiStatus = MutableStateFlow(AiStatus())
     val aiStatus = mutableAiStatus.asStateFlow()
 
+    // ---- Assistant (step 5): chat with Gemini or Home Assistant Assist ----
+    private val assistantClient = com.prismglass.launcher.assistant.AssistantClient(secrets)
+    private val mutableChat = MutableStateFlow<List<com.prismglass.launcher.assistant.ChatMessage>>(emptyList())
+    val chat = mutableChat.asStateFlow()
+    private val mutableChatBusy = MutableStateFlow(false)
+    val chatBusy = mutableChatBusy.asStateFlow()
+    private val mutableHasHaToken = MutableStateFlow(secrets.has(com.prismglass.launcher.ai.SecretStore.HA_TOKEN))
+    val hasHaToken = mutableHasHaToken.asStateFlow()
+    fun sendChat(text: String) {
+        val trimmed = text.trim().take(2000)
+        if (trimmed.isEmpty() || mutableChatBusy.value) return
+        mutableChat.value = mutableChat.value + com.prismglass.launcher.assistant.ChatMessage(true, trimmed)
+        mutableChatBusy.value = true
+        viewModelScope.launch {
+            val prefs = preferencesRepository.data.first()
+            val reply = try {
+                val text = assistantClient.reply(mutableChat.value, prefs.assistant, prefs.ha, prefs.aiFolders.endpoint, prefs.aiFolders.model)
+                com.prismglass.launcher.assistant.ChatMessage(false, text.ifBlank { getApplication<Application>().getString(R.string.assistant_empty) })
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (failure: AiException) {
+                com.prismglass.launcher.assistant.ChatMessage(false, getApplication<Application>().getString(assistantError(failure.reason, prefs.assistant.backend)), error = true)
+            } catch (_: Exception) {
+                com.prismglass.launcher.assistant.ChatMessage(false, getApplication<Application>().getString(R.string.ai_error_network), error = true)
+            }
+            mutableChat.value = mutableChat.value + reply
+            mutableChatBusy.value = false
+        }
+    }
+    fun newChat() { mutableChat.value = emptyList(); assistantClient.reset() }
+    private fun assistantError(reason: AiException.Reason, backend: com.prismglass.launcher.assistant.AssistantBackend): Int =
+        if (backend == com.prismglass.launcher.assistant.AssistantBackend.HOME_ASSISTANT) when (reason) {
+            AiException.Reason.NO_KEY -> R.string.assistant_ha_no_token
+            AiException.Reason.INSECURE_URL -> R.string.assistant_ha_no_url
+            AiException.Reason.KEY_REJECTED -> R.string.assistant_ha_rejected
+            else -> assistantGeneric(reason)
+        } else when (reason) {
+            AiException.Reason.NO_KEY -> R.string.assistant_gemini_no_key
+            AiException.Reason.KEY_REJECTED -> R.string.assistant_gemini_rejected
+            else -> assistantGeneric(reason)
+        }
+    private fun assistantGeneric(reason: AiException.Reason) = when (reason) {
+        AiException.Reason.QUOTA -> R.string.assistant_quota
+        AiException.Reason.RESPONSE -> R.string.assistant_bad_response
+        AiException.Reason.INSECURE_URL -> R.string.ai_error_url
+        else -> R.string.assistant_network
+    }
+    fun saveHaToken(value: String) {
+        viewModelScope.launch {
+            try { withContext(Dispatchers.IO) { secrets.set(com.prismglass.launcher.ai.SecretStore.HA_TOKEN, value) }; mutableHasHaToken.value = true; notices.send(R.string.assistant_ha_token_saved) }
+            catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { notices.send(R.string.ai_key_error) }
+        }
+    }
+    fun clearHaToken() {
+        viewModelScope.launch { withContext(Dispatchers.IO) { secrets.clear(com.prismglass.launcher.ai.SecretStore.HA_TOKEN) }; mutableHasHaToken.value = false }
+    }
+
+
     fun setAiFolders(enabled: Boolean) {
         viewModelScope.launch {
             edits.withLock {

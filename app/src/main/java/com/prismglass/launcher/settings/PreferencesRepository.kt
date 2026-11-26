@@ -14,7 +14,7 @@ enum class ThemeMode { SYSTEM, LIGHT, DARK }
 enum class LabelColor { AUTO, WHITE, BLACK, VIOLET }
 enum class BadgeStyle { DOT, NUMBER }
 enum class DesktopGesture { SWIPE_UP, SWIPE_DOWN, DOUBLE_TAP, LONG_PRESS, TWO_FINGER_UP }
-enum class GestureAction { NONE, APPS, SEARCH, SETTINGS, WIDGETS, APP, SHORTCUT, WALLPAPER, LOCK }
+enum class GestureAction { NONE, APPS, SEARCH, SETTINGS, WIDGETS, APP, SHORTCUT, WALLPAPER, LOCK, ASSISTANT }
 data class GestureBinding(val action: GestureAction = GestureAction.NONE, val appKey: String = "", val shortcutId: String = "")
 data class LauncherPreferences(
     val iconSize: Int = 40, val labelSize: Int = 12, val labels: Boolean = true,
@@ -40,6 +40,7 @@ data class LauncherPreferences(
     val aiFolders: AiFolderSettings = AiFolderSettings(),
     val drawerRecentRow: Boolean = false,
     val workMode: WorkModeSettings = WorkModeSettings(),
+    val assistant: com.prismglass.launcher.assistant.AssistantSettings = com.prismglass.launcher.assistant.AssistantSettings(),
 )
 /** Non-secret AI options. The API key is kept separately in [com.prismglass.launcher.ai.SecretStore]. */
 data class AiFolderSettings(
@@ -54,6 +55,7 @@ fun defaultGestures() = DesktopGesture.entries.associateWith {
         DesktopGesture.SWIPE_UP -> GestureAction.APPS
         DesktopGesture.SWIPE_DOWN -> GestureAction.SEARCH
         DesktopGesture.LONG_PRESS -> GestureAction.SETTINGS
+        DesktopGesture.DOUBLE_TAP -> GestureAction.ASSISTANT
         else -> GestureAction.NONE
     })
 }
@@ -96,6 +98,10 @@ class PreferencesRepository(private val store: DataStore<Preferences>) {
             petGameEnabled = p[bool("pet_game_enabled")] ?: false,
             accentColor = AccentPalette.opaque(p[int("accent_color")] ?: AccentPalette.DEFAULT),
             drawerRecentRow = p[bool("drawer_recent_row")] ?: false,
+            assistant = com.prismglass.launcher.assistant.AssistantSettings(
+                backend = enum(p[str("assistant_backend")], com.prismglass.launcher.assistant.AssistantBackend.GEMINI),
+                speak = p[bool("assistant_speak")] ?: false,
+                haAgentId = p[str("assistant_ha_agent")]?.take(80).orEmpty()),
             workMode = WorkModeSettings(
                 enabled = p[bool("work_mode_enabled")] ?: false,
                 folders = p[stringSetPreferencesKey("work_mode_folders")] ?: emptySet(),
@@ -162,6 +168,9 @@ class PreferencesRepository(private val store: DataStore<Preferences>) {
             p[bool("pet_game_enabled")] = v.petGameEnabled
             p[int("accent_color")] = AccentPalette.opaque(v.accentColor)
             p[bool("drawer_recent_row")] = v.drawerRecentRow
+            p[str("assistant_backend")] = v.assistant.backend.name
+            p[bool("assistant_speak")] = v.assistant.speak
+            p[str("assistant_ha_agent")] = v.assistant.haAgentId.take(80)
             p[bool("work_mode_enabled")] = v.workMode.enabled
             p[stringSetPreferencesKey("work_mode_folders")] = v.workMode.folders
             p[stringSetPreferencesKey("work_mode_days")] = v.workMode.days.filter { it in 1..7 }.map { it.toString() }.toSet()

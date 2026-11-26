@@ -28,13 +28,13 @@ import com.prismglass.launcher.settings.*
 import com.prismglass.launcher.gestures.SystemActions
 import kotlin.math.roundToInt
 
-private enum class Section { DESKTOP, ICONS, DOCK, FOLDERS, AI_FOLDERS, WORK_MODE, DRAWER, SCREENS, PET, WALLPAPER, GLASS, PERFORMANCE, GESTURES, WIDGETS, HA, DISCOVER, BACKUP, ABOUT }
+private enum class Section { DESKTOP, ICONS, DOCK, FOLDERS, AI_FOLDERS, ASSISTANT, WORK_MODE, DRAWER, SCREENS, PET, WALLPAPER, GLASS, PERFORMANCE, GESTURES, WIDGETS, HA, DISCOVER, BACKUP, ABOUT }
 @Composable
 private fun sectionLabel(section: Section) = stringResource(when(section) {
     Section.PET -> R.string.pet_settings
     Section.WALLPAPER -> R.string.wallpaper_effect_settings
     Section.DESKTOP -> R.string.home; Section.ICONS -> R.string.icons; Section.DOCK -> R.string.dock_label
-    Section.FOLDERS -> R.string.folders; Section.AI_FOLDERS -> R.string.ai_folders_title; Section.WORK_MODE -> R.string.work_mode_title; Section.DRAWER -> R.string.all_apps; Section.GESTURES -> R.string.gestures; Section.WIDGETS -> R.string.widgets
+    Section.FOLDERS -> R.string.folders; Section.AI_FOLDERS -> R.string.ai_folders_title; Section.WORK_MODE -> R.string.work_mode_title; Section.ASSISTANT -> R.string.assistant_title; Section.DRAWER -> R.string.all_apps; Section.GESTURES -> R.string.gestures; Section.WIDGETS -> R.string.widgets
     Section.GLASS -> R.string.glass_title; Section.PERFORMANCE -> R.string.performance
     Section.HA -> R.string.ha_settings
     Section.SCREENS -> R.string.side_panels; Section.DISCOVER -> R.string.discover_title
@@ -50,7 +50,7 @@ fun gestureLabel(gesture: DesktopGesture) = stringResource(when(gesture) {
 fun actionLabel(action: GestureAction) = stringResource(when(action) {
     GestureAction.NONE -> R.string.action_none; GestureAction.APPS -> R.string.action_apps; GestureAction.SEARCH -> R.string.action_search
     GestureAction.SETTINGS -> R.string.action_settings; GestureAction.WIDGETS -> R.string.action_widgets; GestureAction.APP -> R.string.action_app
-    GestureAction.SHORTCUT -> R.string.action_shortcut; GestureAction.WALLPAPER -> R.string.wallpaper; GestureAction.LOCK -> R.string.action_lock
+    GestureAction.SHORTCUT -> R.string.action_shortcut; GestureAction.WALLPAPER -> R.string.wallpaper; GestureAction.LOCK -> R.string.action_lock; GestureAction.ASSISTANT -> R.string.action_assistant
 })
 
 @Composable
@@ -62,6 +62,7 @@ fun PersonalizationDialog(model: LauncherViewModel, apps: List<LauncherApp>, sys
     val pendingBundle by model.pendingWidget.collectAsStateWithLifecycle()
     var section by rememberSaveable { mutableStateOf(Section.entries.find { it.name == initialSection }) }
     var hidden by remember { mutableStateOf(false) }
+    var assistantFromSettings by remember { mutableStateOf(false) }
     var shelfPicker by remember { mutableStateOf(false) }
     var editingGesture by remember { mutableStateOf<DesktopGesture?>(null) }
     var pickingApp by remember { mutableStateOf<Pair<DesktopGesture, GestureAction>?>(null) }
@@ -144,6 +145,7 @@ fun PersonalizationDialog(model: LauncherViewModel, apps: List<LauncherApp>, sys
                             Section.FOLDERS -> NumberRow(stringResource(R.string.folder_columns), prefs.folderColumns, 3..6, "folderColumns") { model.updatePreferences { p -> p.copy(folderColumns = it) } }
                             Section.AI_FOLDERS -> AiFolderControls(model)
                             Section.WORK_MODE -> WorkModeControls(model)
+                            Section.ASSISTANT -> AssistantControls(model) { assistantFromSettings = true }
                             Section.DRAWER -> {
                                 NumberRow(stringResource(R.string.drawer_columns), prefs.drawerColumns, 3..8, "drawerColumns") { model.updatePreferences { p -> p.copy(drawerColumns = it) } }
                                 Toggle(stringResource(R.string.reverse_apps), prefs.reverseApps, "reverseApps") { model.updatePreferences { p -> p.copy(reverseApps = it) } }
@@ -214,6 +216,7 @@ fun PersonalizationDialog(model: LauncherViewModel, apps: List<LauncherApp>, sys
             }
         }
     }
+    if (assistantFromSettings) AssistantScreen(model) { assistantFromSettings = false }
     if (hidden) AppSelectionDialog(apps, stringResource(R.string.hide_apps), { hidden = false }, selected = prefs.hiddenApps,
         onToggle = { app -> model.updatePreferences { p -> p.copy(hiddenApps = if (app.key in p.hiddenApps) p.hiddenApps - app.key else p.hiddenApps + app.key) } })
     if (shelfPicker) AppSelectionDialog(apps, stringResource(R.string.shelf), { shelfPicker = false }, selected = prefs.shelf.apps.toSet(),

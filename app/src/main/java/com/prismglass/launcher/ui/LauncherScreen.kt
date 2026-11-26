@@ -89,6 +89,7 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
         personalization = true
     }
     var desktopOptions by remember { mutableStateOf(false) }
+    var assistantOpen by rememberSaveable { mutableStateOf(false) }
     var folderArea by remember { mutableStateOf(Rect.Zero) }
     var widgetPicker by remember { mutableStateOf(false) }
     var resizingWidget by remember { mutableStateOf<LayoutItem?>(null) }
@@ -431,6 +432,7 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
             GestureAction.SEARCH -> { query = ""; showApps = true; searchRequested = true }
             GestureAction.SETTINGS -> if (gesture == DesktopGesture.LONG_PRESS) desktopOptions = true else personalization = true
             GestureAction.WIDGETS -> widgetPicker = true
+            GestureAction.ASSISTANT -> assistantOpen = true
             GestureAction.NONE -> Unit
             else -> systemActions.execute(binding)
         }
@@ -745,6 +747,7 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
         }
         rename?.let { item -> NameDialog(stringResource(if (item.isFolder) R.string.folder_name else R.string.shortcut_name), item.title,
             { rename = null }, { name -> model.editLayout { LayoutEngine.rename(it, item.id, name) } }) }
+        if (assistantOpen) AssistantScreen(model) { assistantOpen = false }
         if (newDrawerFolder) NameDialog(stringResource(R.string.drawer_new_folder_title), "", { newDrawerFolder = false },
             { names -> model.editLayout { LayoutEngine.addFolders(it, DRAWER, names.split(',', ';', '\n')) } }, maxLength = 1000)
         folderPicker?.let { payload -> FolderPickerDialog(layout.items.filter { it.isFolder && !it.container.startsWith("folder:") },
