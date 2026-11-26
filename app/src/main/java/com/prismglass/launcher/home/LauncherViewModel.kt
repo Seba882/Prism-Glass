@@ -39,6 +39,7 @@ import kotlinx.coroutines.sync.withLock
 import com.prismglass.launcher.workspace.*
 import com.prismglass.launcher.apps.AppsRepository
 import com.prismglass.launcher.apps.LauncherApp
+import com.prismglass.launcher.apps.recentAppsDataStore
 import com.prismglass.launcher.ai.AiException
 import com.prismglass.launcher.ai.FolderPlanner
 import com.prismglass.launcher.ai.FolderSuggestion
@@ -253,6 +254,20 @@ class LauncherViewModel(application: Application, private val savedStateHandle: 
         } catch (_: Exception) {
             notices.send(R.string.layout_save_error)
         }
+    }
+
+    private val recentRepository = com.prismglass.launcher.apps.RecentAppsRepository(application.recentAppsDataStore)
+    val recentApps = recentRepository.data.catch { error -> if (error is CancellationException) throw error; emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    /** Launches an app; remembers it for the optional "recent" row only when that row is enabled. */
+    fun launchApp(app: LauncherApp): Boolean = repository.launch(app).also { launched ->
+        if (launched && preferences.value.drawerRecentRow) viewModelScope.launch {
+            try { recentRepository.record(app.key) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) {}
+        }
+    }
+    fun setDrawerRecentRow(enabled: Boolean) {
+        updatePreferences { it.copy(drawerRecentRow = enabled) }
+        if (!enabled) viewModelScope.launch { try { recentRepository.clear() } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) {} }
     }
 
     // ---- AI folders (step 3): only NEW or unplaced apps are ever put into folders ----

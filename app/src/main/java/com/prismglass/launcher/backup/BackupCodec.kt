@@ -29,7 +29,7 @@ object BackupCodec {
     private val excluded = setOf("ha_local", "ha_remote", "ha_path", "ha_connection", "desktop_revision", "badges_enabled", "badge_style", "auto_rotate")
     private val schema by lazy { PreferencesRepository.snapshot(LauncherPreferences()).asMap().filterKeys { it.name !in excluded } }
     private val optionalSettings = setOf("drawer_categories", "auto_add_new_apps", "pet_game_enabled", "accent_color",
-        "shelf_enabled", "shelf_rows", "shelf_columns", "shelf_apps",
+        "shelf_enabled", "shelf_rows", "shelf_columns", "shelf_apps", "drawer_recent_row",
         "ai_folders_enabled", "ai_offline_only", "ai_endpoint", "ai_model")
 
     fun settings(value: LauncherPreferences): Preferences {

@@ -1,6 +1,8 @@
 package com.prismglass.launcher.ui
 
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import kotlinx.coroutines.launch
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -339,8 +341,10 @@ fun AppDrawer(
     gridState: LazyGridState = rememberLazyGridState(),
     folders: List<LayoutItem> = emptyList(), layout: LayoutState? = null, appsByKey: Map<String, LauncherApp> = emptyMap(),
     onOpenFolder: (LayoutItem) -> Unit = {},
+    recent: List<LauncherApp> = emptyList(), showIndex: Boolean = false,
 ) {
     val options = stringResource(R.string.item_options)
+    val scope = rememberCoroutineScope()
     val prefs = LocalLauncherPreferences.current
     val outlined = drawerLabelsOutlined(prefs)
     val labelStyle = drawerLabelStyle(prefs, outlined)
@@ -348,13 +352,35 @@ fun AppDrawer(
         if (prefs.labelSize > 10) TextAutoSize.StepBased((prefs.labelSize - 2).coerceAtLeast(10).sp, prefs.labelSize.sp, .5.sp)
         else null
     }
-    BoxWithConstraints(modifier) {
+    Row(modifier) {
+    BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
         val labelWidth = (maxWidth / prefs.drawerColumns - 4.dp).coerceAtLeast(1.dp)
         val maxLines = if (labelWidth < 60.dp) 3 else 2
         val iconSize = minOf(prefs.iconSize.dp, labelWidth)
         LazyVerticalGrid(columns = GridCells.Fixed(prefs.drawerColumns), state = gridState,
             modifier = Modifier.fillMaxSize().testTag("appsGrid"), contentPadding = PaddingValues(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (recent.isNotEmpty()) {
+                item(key = "recentRow", span = { GridItemSpan(maxLineSpan) }) {
+                    Row(Modifier.fillMaxWidth().testTag("recentRow")) {
+                        repeat(prefs.drawerColumns) { index ->
+                            val app = recent.getOrNull(index)
+                            Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
+                                if (app != null) Column(Modifier.fillMaxWidth().clickable { onLaunch(app) }
+                                    .semantics { onLongClick(options) { onMenu(ItemPayload(appKey = app.key, title = app.label)); true } }
+                                    .padding(vertical = 6.dp, horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    AppIcon(app, app.label, repository, revision, iconSize)
+                                    Spacer(Modifier.height(5.dp))
+                                    DrawerAppLabel(app.label, Modifier.fillMaxWidth(), labelStyle, outlined, 1, singleWordSize)
+                                }
+                            }
+                        }
+                    }
+                }
+                item(key = "recentDivider", span = { GridItemSpan(maxLineSpan) }) {
+                    HorizontalDivider(Modifier.padding(vertical = 4.dp), color = Color.White.copy(alpha = .35f))
+                }
+            }
             if (layout != null) items(folders, key = { "folder:${it.id}" }) { folder ->
                 val payload = ItemPayload(folder.id, title = folder.title)
                 val children = layout.children(folder.id)
@@ -395,6 +421,53 @@ fun AppDrawer(
                         labelStyle, outlined, maxLines, singleWordSize)
                 }
             }
+        }
+    }
+    if (showIndex && apps.size > 12) {
+        // Items before the alphabetical list: recent row + divider, folders + divider.
+        val offset = (if (recent.isNotEmpty()) 2 else 0) + (if (layout != null) folders.size else 0) +
+            (if (folders.isNotEmpty() && apps.isNotEmpty()) 1 else 0)
+        DrawerLetterIndex(remember(apps) { com.prismglass.launcher.apps.DrawerIndex.positions(apps.map { it.label }) }) { position ->
+            scope.launch { gridState.scrollToItem(offset + position) }
+        }
+    }
+    }
+}
+
+/** Vertical A–Z strip: tap or drag to jump to the first app with that letter. */
+@Composable
+private fun DrawerLetterIndex(letters: List<Pair<Char, Int>>, onJump: (Int) -> Unit) {
+    if (letters.isEmpty()) return
+    var active by remember { mutableStateOf<Char?>(null) }
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    fun select(y: Float, height: Int) {
+        val index = ((y / height.coerceAtLeast(1)) * letters.size).toInt().coerceIn(0, letters.lastIndex)
+        val (letter, position) = letters[index]
+        if (letter != active) { active = letter; onJump(position)
+            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove) }
+    }
+    Column(Modifier.width(22.dp).fillMaxHeight().padding(vertical = 8.dp).testTag("letterIndex")
+        .pointerInput(letters) {
+            detectTapGestures { select(it.y, size.height); active = null }
+        }.pointerInput(letters) {
+            detectVerticalDragGestures(onDragEnd = { active = null }, onDragCancel = { active = null }) { change, _ ->
+                change.consume(); select(change.position.y, size.height)
+            }
+        }, verticalArrangement = Arrangement.SpaceEvenly, horizontalAlignment = Alignment.CenterHorizontally) {
+        letters.forEach { (letter, _) ->
+            Text(letter.toString(), fontSize = 11.sp, color = if (letter == active) MaterialTheme.colorScheme.primary else Color.White,
+                style = LocalTextStyle.current.copy(shadow = androidx.compose.ui.graphics.Shadow(Color.Black, blurRadius = 4f)))
+        }
+    }
+}
+
+/** "Wszystkie / Osobiste / Praca" tabs, shown only when an Android work profile has apps. */
+@Composable
+fun ProfileTabs(selected: Boolean?, onSelect: (Boolean?) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(null to R.string.profile_all, false to R.string.profile_personal, true to R.string.profile_work).forEach { (value, label) ->
+            FilterChip(selected == value, onClick = { onSelect(value) }, label = { Text(stringResource(label)) },
+                modifier = Modifier.testTag("profile:${value}"))
         }
     }
 }

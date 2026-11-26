@@ -203,6 +203,10 @@
     <string name="accent_red">Czerwony</string>
     <string name="accent_pink">Różowy</string>
     <string name="accent_graphite">Grafitowy</string>
+    <string name="profile_all">Wszystkie</string>
+    <string name="profile_personal">Osobiste</string>
+    <string name="profile_work">Praca</string>
+    <string name="drawer_recent_row">Ostatnio używane na górze listy aplikacji</string>
     <string name="drawer_new_folder">Nowy folder</string>
     <string name="drawer_new_folder_title">Nowe foldery w szufladzie (kilka nazw oddziel przecinkami)</string>
     <string name="add_to_folder">Dodaj do folderu…</string>

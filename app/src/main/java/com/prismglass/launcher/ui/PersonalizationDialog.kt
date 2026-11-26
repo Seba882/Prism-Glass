@@ -146,6 +146,7 @@ fun PersonalizationDialog(model: LauncherViewModel, apps: List<LauncherApp>, sys
                             Section.DRAWER -> {
                                 NumberRow(stringResource(R.string.drawer_columns), prefs.drawerColumns, 3..8, "drawerColumns") { model.updatePreferences { p -> p.copy(drawerColumns = it) } }
                                 Toggle(stringResource(R.string.reverse_apps), prefs.reverseApps, "reverseApps") { model.updatePreferences { p -> p.copy(reverseApps = it) } }
+                                Toggle(stringResource(R.string.drawer_recent_row), prefs.drawerRecentRow, "drawerRecentRow", model::setDrawerRecentRow)
                                 TextButton(onClick = { hidden = true }, modifier = Modifier.testTag("hiddenApps")) { Text(stringResource(R.string.hide_apps)) }
                                 Text(stringResource(R.string.hide_apps_hint), style = MaterialTheme.typography.bodySmall)
                             }

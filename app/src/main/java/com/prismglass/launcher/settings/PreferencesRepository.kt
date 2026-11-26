@@ -38,6 +38,7 @@ data class LauncherPreferences(
     val accentColor: Int = AccentPalette.DEFAULT,
     val shelf: ShelfSettings = ShelfSettings(),
     val aiFolders: AiFolderSettings = AiFolderSettings(),
+    val drawerRecentRow: Boolean = false,
 )
 /** Non-secret AI options. The API key is kept separately in [com.prismglass.launcher.ai.SecretStore]. */
 data class AiFolderSettings(
@@ -91,6 +92,7 @@ class PreferencesRepository(private val store: DataStore<Preferences>) {
             autoAddNewApps = p[bool("auto_add_new_apps")] ?: false,
             petGameEnabled = p[bool("pet_game_enabled")] ?: false,
             accentColor = AccentPalette.opaque(p[int("accent_color")] ?: AccentPalette.DEFAULT),
+            drawerRecentRow = p[bool("drawer_recent_row")] ?: false,
             shelf = ShelfSettings(
                 enabled = p[bool("shelf_enabled")] ?: true,
                 rows = (p[int("shelf_rows")] ?: 2).coerceIn(ShelfSettings.ROWS),
@@ -149,6 +151,7 @@ class PreferencesRepository(private val store: DataStore<Preferences>) {
             p[bool("auto_add_new_apps")] = v.autoAddNewApps
             p[bool("pet_game_enabled")] = v.petGameEnabled
             p[int("accent_color")] = AccentPalette.opaque(v.accentColor)
+            p[bool("drawer_recent_row")] = v.drawerRecentRow
             p[bool("shelf_enabled")] = v.shelf.enabled
             p[int("shelf_rows")] = v.shelf.rows.coerceIn(ShelfSettings.ROWS)
             p[int("shelf_columns")] = v.shelf.columns.coerceIn(ShelfSettings.COLUMNS)

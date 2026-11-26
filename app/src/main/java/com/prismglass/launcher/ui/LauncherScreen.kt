@@ -221,16 +221,21 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
     val categoryApps = prefs.drawerCategories[selectedCategory]
     // Microsoft Launcher style drawer: folders on top, then apps that are not in a drawer folder.
     // Searching or filtering by category always shows every matching app.
-    val browsingAll = query.isBlank() && categoryApps == null
+    // Personal / work profile tabs appear only when a work profile has apps.
+    var profileFilter by rememberSaveable { mutableStateOf<Boolean?>(null) } // null = all, false = personal, true = work
+    val hasWorkProfile = remember(state.apps) { state.apps.any { it.isWork } }
+    val browsingAll = query.isBlank() && categoryApps == null && profileFilter == null
     val drawerFolders = remember(layout) { layout?.items.orEmpty().filter { it.isFolder && it.container == DRAWER }.sortedBy { it.title.lowercase() } }
     val inDrawerFolders = remember(layout, drawerFolders) { drawerFolders.flatMapTo(HashSet()) { f -> layout?.children(f.id).orEmpty().mapNotNull { it.appKey } } }
-    val visible = remember(state.apps, query, prefs.hiddenApps, prefs.reverseApps, categoryApps, inDrawerFolders) {
+    val visible = remember(state.apps, query, prefs.hiddenApps, prefs.reverseApps, categoryApps, inDrawerFolders, profileFilter) {
         state.apps.filter { it.key !in prefs.hiddenApps && (categoryApps == null || it.key in categoryApps) &&
-            (!browsingAll || it.key !in inDrawerFolders) &&
+            (!browsingAll || it.key !in inDrawerFolders) && (profileFilter == null || it.isWork == profileFilter) &&
             AppSearch.matches(it.label, it.component.packageName, query) }
             .let { if (prefs.reverseApps) it.reversed() else it }
     }
     val shownDrawerFolders = if (browsingAll) drawerFolders else emptyList()
+    val recentKeys by model.recentApps.collectAsStateWithLifecycle()
+    val recentRow = if (browsingAll && prefs.drawerRecentRow) recentKeys.filter { it !in prefs.hiddenApps }.mapNotNull { apps[it] }.take(prefs.drawerColumns) else emptyList()
     var newDrawerFolder by remember { mutableStateOf(false) }
     var folderPicker by remember { mutableStateOf<ItemPayload?>(null) }
     val notify: (String) -> Unit = { message -> scope.launch { snackbar.showSnackbar(message) } }
@@ -240,7 +245,7 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
         else {
             val app = apps[item.appKey]
             if (app == null) notify(unavailable)
-            else if (!model.repository.launch(app)) { model.refresh(); notify(launchError) }
+            else if (!model.launchApp(app)) { model.refresh(); notify(launchError) }
         }
     }
     val openMenu: (ItemPayload) -> Unit = { menu = it }
@@ -251,7 +256,7 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
     val shelfItems = remember { mutableStateMapOf<String, Rect>() }
     val shelfApps = remember(prefs.shelf, apps, prefs.hiddenApps) { prefs.shelf.apps.filter { it !in prefs.hiddenApps }.mapNotNull { apps[it] } }
     val folderSuggestions by model.folderSuggestions.collectAsStateWithLifecycle()
-    val launchShelf: (LauncherApp) -> Unit = { app -> if (!model.repository.launch(app)) { model.refresh(); notify(launchError) } }
+    val launchShelf: (LauncherApp) -> Unit = { app -> if (!model.launchApp(app)) { model.refresh(); notify(launchError) } }
     val drawerCanDismiss by rememberUpdatedState(showApps && menu == null && drag == null && !editDrawerCategories)
     val dismissDrawer by rememberUpdatedState(closeDrawer)
     LaunchedEffect(showApps) {
@@ -512,6 +517,7 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
                     }
                     DrawerSearchField(query, { query = it }, Modifier.testTag("appSearch").focusRequester(searchFocus))
                     DrawerCategoryBar(prefs.drawerCategories, selectedCategory, { drawerCategory = it }) { editDrawerCategories = true }
+                    if (hasWorkProfile) ProfileTabs(profileFilter) { profileFilter = it }
                     key(query, selectedCategory) {
                         val gridState = rememberLazyGridState()
                         if(!state.loading && !state.failed && visible.isNotEmpty()) {
@@ -531,16 +537,16 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
                                     Text(stringResource(R.string.load_error), style = LocalTextStyle.current.copy(shadow = textShadow))
                                     Button(onClick = model::refresh) { Text(stringResource(R.string.retry)) }
                                 }
-                                visible.isEmpty() && shownDrawerFolders.isEmpty() -> Text(stringResource(when {
+                                visible.isEmpty() && shownDrawerFolders.isEmpty() && recentRow.isEmpty() -> Text(stringResource(when {
                                     query.isNotBlank() -> R.string.no_results
                                     selectedCategory != null -> R.string.drawer_category_empty
                                     else -> R.string.no_apps
                                 }), style = LocalTextStyle.current.copy(shadow = textShadow))
                                 else -> AppDrawer(visible, model.repository, state.revision, pageRegistry,
-                                    { if (!model.repository.launch(it)) { model.refresh(); notify(launchError) } },
+                                    { if (!model.launchApp(it)) { model.refresh(); notify(launchError) } },
                                     openMenu, Modifier.fillMaxSize(), gridState,
                                     folders = shownDrawerFolders, layout = layout, appsByKey = apps,
-                                    onOpenFolder = { folderId = it.id })
+                                    onOpenFolder = { folderId = it.id }, recent = recentRow, showIndex = browsingAll)
                             }
                         }
                     }

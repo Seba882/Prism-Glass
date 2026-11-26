@@ -81,9 +81,11 @@ class AppsRepository(private val context: Context) {
 
     suspend fun load(): List<LauncherApp> = withContext(Dispatchers.IO) {
         // APK path/mtime and density also detect updates missed while callbacks were stopped.
-        val activities = launcher.getActivityList(null, Process.myUserHandle())
-            .filter { it.componentName.packageName != context.packageName }
-            .distinctBy { it.componentName }
+        // All profiles, so apps from an Android work profile (e.g. Intune) are listed too.
+        val profiles = runCatching { launcher.profiles }.getOrNull().orEmpty().ifEmpty { listOf(Process.myUserHandle()) }
+        val activities = profiles.flatMap { profile -> runCatching { launcher.getActivityList(null, profile) }.getOrDefault(emptyList()) }
+            .filter { it.componentName.packageName != context.packageName || it.user != Process.myUserHandle() }
+            .distinctBy { it.user to it.componentName }
         val apps = activities.map { LauncherApp(it.componentName, it.user,
             runCatching { it.label.toString() }.getOrDefault(it.componentName.shortClassName)) }
         val next = activities.zip(apps).associate { (info, app) ->
