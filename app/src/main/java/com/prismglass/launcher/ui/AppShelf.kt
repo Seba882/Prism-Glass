@@ -35,7 +35,7 @@ import com.prismglass.launcher.apps.LauncherApp
 
 /**
  * User-chosen apps at the very bottom of the home screen (Microsoft Launcher style).
- * Row 1 is always visible; with two rows, a swipe up or a tap on the handle reveals row 2.
+ * Row 1 is always visible; with two rows, a swipe up or a tap on the handle moves it up and reveals row 2 below.
  */
 @Composable
 fun AppShelf(
@@ -78,11 +78,12 @@ fun AppShelf(
                     style = MaterialTheme.typography.bodySmall.copy(shadow = androidx.compose.ui.graphics.Shadow(Color.Black, blurRadius = 6f)),
                     color = Color.White, textAlign = TextAlign.Center)
             } else Column(Modifier.fillMaxWidth().padding(vertical = 6.dp, horizontal = 4.dp)) {
-                if (expandable) AnimatedVisibility(expanded, enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
-                    exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut()) {
+                // As in Microsoft Launcher: row 1 stays on top and moves up, row 2 opens below it.
+                ShelfRow(apps.take(columns), columns, repository, revision, optionsLabel, onLaunch, onMenu, onItemBounds)
+                if (expandable) AnimatedVisibility(expanded, enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                    exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()) {
                     ShelfRow(apps.drop(columns).take(columns), columns, repository, revision, optionsLabel, onLaunch, onMenu, onItemBounds)
                 }
-                ShelfRow(apps.take(columns), columns, repository, revision, optionsLabel, onLaunch, onMenu, onItemBounds)
             }
         }
     }

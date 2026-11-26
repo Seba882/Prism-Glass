@@ -277,7 +277,7 @@
     <string name="shelf_rows">Liczba rzędów</string>
     <string name="shelf_columns">Aplikacje w rzędzie</string>
     <string name="shelf_choose">Wybierz aplikacje (%1$d/%2$d)</string>
-    <string name="shelf_hint">Pierwszy rząd jest zawsze widoczny na dole ekranu. Przy 2 rzędach przesuń pasek w górę (albo stuknij uchwyt), aby pokazać drugi rząd, i w dół, aby go schować. Aplikacje dodasz, przeciągając ikonę na pasek albo przytrzymując ją i wybierając „Dodaj do paska”. Kolejność zmienisz, upuszczając ikonę na inną w pasku. Gdy pasek jest włączony, listę aplikacji otwierasz przesunięciem w górę na pulpicie.</string>
+    <string name="shelf_hint">Pierwszy rząd jest zawsze widoczny na dole ekranu. Przy 2 rzędach przesuń pasek w górę (albo stuknij uchwyt): pierwszy rząd przesunie się wyżej, a pod nim pojawi się drugi. Przesunięcie w dół go schowa. Aplikacje dodasz, przeciągając ikonę na pasek albo przytrzymując ją i wybierając „Dodaj do paska”. Kolejność zmienisz, upuszczając ikonę na inną w pasku. Gdy pasek jest włączony, listę aplikacji otwierasz przesunięciem w górę na pulpicie.</string>
     <string name="shelf_empty">Przeciągnij tu aplikację albo przytrzymaj ją i wybierz „Dodaj do paska”</string>
     <string name="shelf_handle">Pasek aplikacji</string>
     <string name="shelf_expanded">rozwinięty</string>
