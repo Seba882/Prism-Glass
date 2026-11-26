@@ -8,7 +8,7 @@ android {
     namespace = "pl.violetglass.launcher"
     compileSdk = 37
     defaultConfig {
-        applicationId = "pl.violetglass.launcher"
+        applicationId = "it.cichocki.prism"
         minSdk = 31
         targetSdk = 37
         versionCode = 57

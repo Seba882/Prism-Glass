@@ -1,5 +1,5 @@
 <resources xmlns:tools="http://schemas.android.com/tools" tools:locale="pl">
-    <string name="app_name">Violet Glass</string>
+    <string name="app_name">Prism Launcher</string>
     <string name="pet_settings">Zwierzak</string>
     <string name="pet_game_panel">Panel gry po prawej</string>
     <string name="pet_game_title">Łowca muszek</string>
@@ -221,9 +221,9 @@
     <string name="gesture_action_error">Nie można wykonać akcji. Sprawdź aplikację, skrót lub wymagane uprawnienie.</string>
     <string name="choose_app">Wybierz aplikację</string>
     <string name="choose_shortcut">Wybierz skrót</string>
-    <string name="shortcuts_need_home">Skróty wymagają ustawienia Violet Glass jako domyślnego launchera.</string>
+    <string name="shortcuts_need_home">Skróty wymagają ustawienia Prism Launcher jako domyślnego launchera.</string>
     <string name="shortcuts_empty">Ta aplikacja nie udostępnia aktywnych skrótów.</string>
-    <string name="lock_admin_name">Violet Glass — opcjonalna blokada ekranu</string>
+    <string name="lock_admin_name">Prism Launcher — opcjonalna blokada ekranu</string>
     <string name="lock_explanation">Opcjonalne uprawnienie administratora służy wyłącznie do blokowania ekranu gestem. Po blokadzie Android może wymagać PIN-u, hasła lub wzoru. Możesz je wyłączyć tutaj lub w ustawieniach administratorów urządzenia.</string>
     <string name="lock_needs_permission">Najpierw włącz opcjonalną blokadę ekranu w Personalizacji i zatwierdź zgodę Androida.</string>
     <string name="enable_screen_lock">Włącz opcjonalną blokadę ekranu</string>
@@ -291,6 +291,7 @@
     <string name="six_columns">Ustaw 6 kolumn i 6 ikon docka</string>
     <string name="side_panels">Panele boczne</string>
     <string name="about_title">Informacje o aplikacji</string>
+    <string name="about_origin">Fork launchera Violet Glass (Lordunio, github.com/Lordunio/Violet-Glass), licencja Apache 2.0.</string>
     <string name="about_version">Wersja %1$s</string>
     <string name="about_debug">Wydanie do testowania i debugowania.</string>
     <string name="about_private">Wydanie do prywatnej instalacji.</string>
@@ -336,10 +337,10 @@
     <string name="backup_confirm_body">Zastąpimy pulpity, foldery, dock i ustawienia zawartością wybranego pliku. Obecne widgety zostaną odłączone, a ich miejsca z kopii będą wymagały ponownego powiązania. Adresy i logowanie HA pozostaną bieżące.</string>
     <string name="backup_exported">Kopia została zapisana.</string>
     <string name="backup_restored">Przywrócono układ i ustawienia.</string>
-    <string name="backup_error">Operacja nie powiodła się. Sprawdź dostęp do pliku i czy jest to kompletna kopia Violet Glass JSON v1 lub v2 (do 4 MB i 5000 elementów). Jeśli przywracanie zostało przerwane, ponów je, aby je dokończyć.</string>
+    <string name="backup_error">Operacja nie powiodła się. Sprawdź dostęp do pliku i czy jest to kompletna kopia Prism Launcher (Violet Glass) JSON v1 lub v2 (do 4 MB i 5000 elementów). Jeśli przywracanie zostało przerwane, ponów je, aby je dokończyć.</string>
     <string name="backup_picker_error">Nie można otworzyć systemowego wyboru pliku.</string>
     <string name="backup_busy">Trwa obsługa kopii…</string>
-    <string name="backup_nova">Import kopii Nova Launcher nie jest obsługiwany. Wybierz kopię Violet Glass JSON v1 lub v2.</string>
+    <string name="backup_nova">Import kopii Nova Launcher nie jest obsługiwany. Wybierz kopię Prism Launcher (Violet Glass) JSON v1 lub v2.</string>
     <string name="discover_google_app">Otwórz osobną aplikację Google</string>
     <string name="unlock_layout">Odblokuj układ pulpitu</string>
     <string name="glass_preview">Podgląd szuflady na tapecie</string>

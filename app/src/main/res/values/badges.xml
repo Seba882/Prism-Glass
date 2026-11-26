@@ -7,5 +7,5 @@
     <string name="badge_access_granted">Dostęp włączony. Znaczniki uwzględniają aktywne powiadomienia dozwolone przez aplikacje.</string>
     <string name="badge_access_needed">Aby wyświetlać znaczniki, włącz dostęp do powiadomień w Androidzie. Launcher używa tylko metadanych aplikacji i liczby, nie zapisuje treści powiadomień.</string>
     <string name="badge_access_settings">Dostęp do powiadomień w Androidzie</string>
-    <string name="badge_service_label">Violet Glass — znaczniki ikon</string>
+    <string name="badge_service_label">Prism Launcher — znaczniki ikon</string>
 </resources>

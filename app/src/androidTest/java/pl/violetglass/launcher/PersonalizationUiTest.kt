@@ -52,7 +52,7 @@ class PersonalizationUiTest {
         .bufferedReader().use { it.readText() }
     @Before fun prepare() {
         previousHomes = shell("cmd role get-role-holders --user $user android.app.role.HOME").lines().map(String::trim).filter(String::isNotEmpty)
-        shell("cmd role add-role-holder --user $user android.app.role.HOME pl.violetglass.launcher")
+        shell("cmd role add-role-holder --user $user android.app.role.HOME it.cichocki.prism")
         model = ViewModelProvider(compose.activity)[LauncherViewModel::class.java]
         runBlocking {
             model.layoutRepository.initialize()
@@ -73,10 +73,10 @@ class PersonalizationUiTest {
                 if (::preferences.isInitialized) model.preferencesRepository.update { preferences }
             }
         }
-        if (previousHomes.isEmpty()) shell("cmd role remove-role-holder --user $user android.app.role.HOME pl.violetglass.launcher")
+        if (previousHomes.isEmpty()) shell("cmd role remove-role-holder --user $user android.app.role.HOME it.cichocki.prism")
         else previousHomes.forEach { shell("cmd role add-role-holder --user $user android.app.role.HOME $it") }
     }
-    private fun fixture() = model.state.value.apps.single { it.component.packageName == "pl.violetglass.launcher.test" }
+    private fun fixture() = model.state.value.apps.single { it.component.packageName == "it.cichocki.prism.test" }
     private fun waitPreferences(predicate: (LauncherPreferences) -> Boolean) {
         // Leaving for a fixture app and returning HOME can recreate the hosted
         // Activity. Observe the persisted result, not a captured old stateIn VM.
@@ -131,7 +131,7 @@ class PersonalizationUiTest {
             var button: AccessibilityNodeInfo? = null
             compose.waitUntil(15000) {
                 val root = instrumentation.uiAutomation.rootInActiveWindow
-                if(root?.packageName?.toString() == "pl.violetglass.launcher") false else {
+                if(root?.packageName?.toString() == "it.cichocki.prism") false else {
                     button = root?.findAccessibilityNodeInfosByViewId(if(accept) "android:id/button1" else "android:id/button2")?.firstOrNull()
                     button != null
                 }

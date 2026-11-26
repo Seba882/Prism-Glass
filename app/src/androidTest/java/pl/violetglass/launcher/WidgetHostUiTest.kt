@@ -60,7 +60,7 @@ class WidgetHostUiTest {
         }
     }
     private fun provider() = compose.activity.widgets.providers().single {
-        it.provider == ComponentName("pl.violetglass.launcher.test", "pl.violetglass.launcher.fixtures.TestWidgetProvider")
+        it.provider == ComponentName("it.cichocki.prism.test", "pl.violetglass.launcher.fixtures.TestWidgetProvider")
     }
     private fun waitLayout(predicate: (LayoutState) -> Boolean) {
         compose.waitUntil(15_000) { model.workspace.value.layout?.let(predicate) == true }
@@ -182,7 +182,7 @@ class WidgetHostUiTest {
         val info = provider()
         compose.activityRule.scenario.onActivity { it.widgets.add(info, 0) }
         compose.waitUntil(10_000) {
-            instrumentation.uiAutomation.rootInActiveWindow?.packageName?.toString()?.let { it != "pl.violetglass.launcher" } == true
+            instrumentation.uiAutomation.rootInActiveWindow?.packageName?.toString()?.let { it != "it.cichocki.prism" } == true
         }
         val id = requireNotNull(model.pending()).id
         shell("input keyevent KEYCODE_BACK")

@@ -181,7 +181,8 @@ fun PersonalizationDialog(model: LauncherViewModel, apps: List<LauncherApp>, sys
                             }
                             Section.BACKUP -> BackupControls(model)
                             Section.ABOUT -> {
-                                Text("Violet Glass Launcher", style = MaterialTheme.typography.titleLarge)
+                                Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge)
+                                Text(stringResource(R.string.about_origin), style = MaterialTheme.typography.bodySmall)
                                 Text(stringResource(R.string.about_version, pl.violetglass.launcher.BuildConfig.VERSION_NAME))
                                 Text(stringResource(if (pl.violetglass.launcher.BuildConfig.DEBUG) R.string.about_debug else R.string.about_private))
                                 Text(stringResource(R.string.about_android))

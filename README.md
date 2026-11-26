@@ -1,4 +1,6 @@
-# Violet Glass Launcher
+# Prism Launcher
+
+Prism Launcher is a fork of [Violet Glass Launcher](https://github.com/Lordunio/Violet-Glass) by Lordunio, distributed under the Apache License 2.0. Application ID: `it.cichocki.prism`. Kotlin packages keep the upstream `pl.violetglass.launcher` namespace to simplify merging upstream changes.
 
 Android launcher with configurable home screens, a glass theme, app categories, widgets and an optional animated desktop companion. The interface is primarily in Polish.
 
@@ -32,8 +34,8 @@ The `standard` variant has an optional experimental Google Discover integration 
 
 Home Assistant connects to the server you configure. Notification indicators process Android metadata locally. The backup contains the launcher layout, preferences and selected notification source packages. It leaves the Home Assistant address and session, notification contents and wallpaper image on the device.
 
-To set up the launcher, install a signed build and select Violet Glass as your default Home app in Android settings.
+To set up the launcher, install a signed build and select Prism Launcher as your default Home app in Android settings.
 
 ## License
 
-Violet Glass is available under the [Apache License 2.0](LICENSE).
+Prism Launcher, like the original Violet Glass, is available under the [Apache License 2.0](LICENSE). Original work © Lordunio.

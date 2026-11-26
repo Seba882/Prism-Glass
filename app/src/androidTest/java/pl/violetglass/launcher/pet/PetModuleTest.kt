@@ -157,8 +157,8 @@ class PetUiTest {
             repository.update { PetSettings() }
             model.preferencesRepository.update { LauncherPreferences(ha = HaSettings(enabled = false), discover = DiscoverSettings(enabled = false)) }
         }
-        compose.waitUntil(15000) { model.state.value.apps.any { it.component.packageName == "pl.violetglass.launcher.test" } }
-        val fixture = model.state.value.apps.first { it.component.packageName == "pl.violetglass.launcher.test" }
+        compose.waitUntil(15000) { model.state.value.apps.any { it.component.packageName == "it.cichocki.prism.test" } }
+        val fixture = model.state.value.apps.first { it.component.packageName == "it.cichocki.prism.test" }
         val items = (0 until 12).map { index -> LayoutItem("pet-icon-$index", title = "Ikona $index", appKey = fixture.key, container = pageContainer(0), position = 24 + index) } +
             (0 until 6).map { index -> LayoutItem("pet-dock-$index", title = "Dok $index", appKey = fixture.key, container = DOCK, position = index) }
         runBlocking { model.layoutRepository.edit { LayoutState(LayoutConfig(columns = 6, rows = 6, pages = 2, dockSlots = 6), items) } }
@@ -358,7 +358,7 @@ class PetUiTest {
         shell("appwidget grantbind --package pl.violetglass.launcher --user $user")
         try {
             val info = compose.activity.widgets.providers().single {
-                it.provider == ComponentName("pl.violetglass.launcher.test", "pl.violetglass.launcher.fixtures.TestWidgetProvider")
+                it.provider == ComponentName("it.cichocki.prism.test", "pl.violetglass.launcher.fixtures.TestWidgetProvider")
             }
             compose.runOnUiThread {
                 widgetId = compose.activity.widgets.host.allocateAppWidgetId()
@@ -487,7 +487,7 @@ class PetUiTest {
     @Test fun actualBatteryBroadcastsDriveEatingAndSleepingAndCourierUsesListenerEvent() {
         enable()
         runBlocking { repository.update { it.copy(appearance = PetAppearance.HOME_ROBOT, weather = PetWeather.SPARKLES,
-            allMessageApps = false, messageApps = setOf("pl.violetglass.launcher.test")) } }
+            allMessageApps = false, messageApps = setOf("it.cichocki.prism.test")) } }
         framesUntil { pet.ui.value.appearance == PetAppearance.HOME_ROBOT }
         shell("dumpsys battery set ac 1")
         framesUntil { pet.ui.value.mode == PetMode.EATING }
@@ -498,7 +498,7 @@ class PetUiTest {
         val component = "pl.violetglass.launcher/pl.violetglass.launcher.notifications.BadgeListener"
         val granted = BadgeStore.hasAccess(instrumentation.targetContext)
         fun fixture(cancel: Boolean) {
-            instrumentation.targetContext.startActivity(Intent().setComponent(ComponentName("pl.violetglass.launcher.test",
+            instrumentation.targetContext.startActivity(Intent().setComponent(ComponentName("it.cichocki.prism.test",
                 "pl.violetglass.launcher.fixtures.TestNotificationActivity")).putExtra("cancel", cancel).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
         try {
@@ -506,7 +506,7 @@ class PetUiTest {
             framesUntil { BadgeStore.connected.value }
             shell("pm grant pl.violetglass.launcher.test android.permission.POST_NOTIFICATIONS")
             fixture(true)
-            framesUntil { "pl.violetglass.launcher.test" !in BadgeStore.counts.value && pet.running }
+            framesUntil { "it.cichocki.prism.test" !in BadgeStore.counts.value && pet.running }
             val sequence = BadgeStore.notificationSequence.value
             fixture(false)
             framesUntil { BadgeStore.notificationSequence.value > sequence }
@@ -517,7 +517,7 @@ class PetUiTest {
             assertEquals("Envelope must persist past the old seven-second timeout", PetMode.COURIER, pet.ui.value.mode)
             runBlocking { repository.update { it.copy(messageApps = emptySet()) } }
             framesUntil { pet.ui.value.notificationCount == 0 && pet.ui.value.mode == PetMode.SLEEPING }
-            runBlocking { repository.update { it.copy(messageApps = setOf("pl.violetglass.launcher.test")) } }
+            runBlocking { repository.update { it.copy(messageApps = setOf("it.cichocki.prism.test")) } }
             framesUntil { pet.ui.value.notificationCount > 0 && pet.ui.value.mode == PetMode.COURIER }
             // Icon badge preferences must not disable the pet's selected notifications.
             runBlocking { model.preferencesRepository.update { it.copy(badgesEnabled = false) } }
@@ -559,7 +559,7 @@ class PetUiTest {
         shell("screencap -p /sdcard/violet-message-app-icons.png")
         compose.onNodeWithTag("petMessageApp:pl.violetglass.launcher.test").performScrollTo().performClick()
         compose.onNodeWithTag("petMessagePickerClose").performClick()
-        compose.waitUntil(10000) { !pet.settings.value.allMessageApps && "pl.violetglass.launcher.test" in pet.settings.value.messageApps }
+        compose.waitUntil(10000) { !pet.settings.value.allMessageApps && "it.cichocki.prism.test" in pet.settings.value.messageApps }
         compose.waitUntil(10000) { pet.settings.value.let { it.appearance == PetAppearance.HOME_ROBOT && it.effectIntensity == .9f && it.effectOpacity == .8f && it.effectSpeed == 1.4f && it.effectSize == 1.4f } }
         compose.mainClock.autoAdvance = false
         compose.onNodeWithTag("closePersonalization").performClick()
@@ -582,7 +582,7 @@ class PetUiTest {
     }
     @Test fun selectedAndActiveViewsCanRemoveOneOf64SourcesWithoutChangingOthers() {
         enable()
-        val pkg = "pl.violetglass.launcher.test"
+        val pkg = "it.cichocki.prism.test"
         val selected = (1..63).map { "zz.example.source$it" }.toSet()
         runBlocking { repository.update { it.copy(allMessageApps = false, messageApps = selected + pkg) } }
         val component = "pl.violetglass.launcher/pl.violetglass.launcher.notifications.BadgeListener"
@@ -635,7 +635,7 @@ class PetUiTest {
     }
     @Test fun mediaNotificationsDoNotHoldEnvelopeAndFilterCanBeConfigured() {
         enable()
-        val pkg = "pl.violetglass.launcher.test"
+        val pkg = "it.cichocki.prism.test"
         runBlocking { repository.update { it.copy(allMessageApps = false, messageApps = setOf(pkg), messagesOnly = true) } }
         val component = "pl.violetglass.launcher/pl.violetglass.launcher.notifications.BadgeListener"
         val granted = BadgeStore.hasAccess(instrumentation.targetContext)
@@ -664,7 +664,7 @@ class PetUiTest {
     }
     @Test fun finalGroupedMessageClearsEnvelopeWith64SelectedAppsAndCanBeReposted() {
         enable()
-        val pkg = "pl.violetglass.launcher.test"
+        val pkg = "it.cichocki.prism.test"
         val sources = (1..63).map { "example.source$it" }.toSet() + pkg
         runBlocking { repository.update { it.copy(allMessageApps = false, messageApps = sources, messagesOnly = true) } }
         val component = "pl.violetglass.launcher/pl.violetglass.launcher.notifications.BadgeListener"

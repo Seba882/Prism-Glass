@@ -1,4 +1,4 @@
-Violet Glass to launcher Androida z konfigurowalnymi pulpitami, szklanym motywem i kategoriami aplikacji. Rozmieszczaj aplikacje, foldery i widgety, wybierz układ siatki i docka oraz otwieraj listę aplikacji gestem.
+Prism Launcher (fork Violet Glass) to launcher Androida z konfigurowalnymi pulpitami, szklanym motywem i kategoriami aplikacji. Rozmieszczaj aplikacje, foldery i widgety, wybierz układ siatki i docka oraz otwieraj listę aplikacji gestem.
 
 Dodaj oddzielny panel ze swoim dashboardem Home Assistant. Włącz zwierzaka, efekty tapety albo obie opcje. Zwierzak porusza się po ikonach i widgetach. Po udzieleniu dostępu do powiadomień Androida może wyświetlać kopertę dla wybranych aplikacji.
 
