@@ -367,7 +367,10 @@ fun AppDrawer(
                         repeat(prefs.drawerColumns) { index ->
                             val app = recent.getOrNull(index)
                             Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
-                                if (app != null) Column(Modifier.fillMaxWidth().clickable { onLaunch(app) }
+                                if (app != null) Column(Modifier.fillMaxWidth()
+                                    // Registered as a drag source like the main list, so recent apps can be dragged too.
+                                    .sourceBounds(registry, "recent:${app.key}", ItemPayload(appKey = app.key, title = app.label))
+                                    .clickable { onLaunch(app) }
                                     .semantics { onLongClick(options) { onMenu(ItemPayload(appKey = app.key, title = app.label)); true } }
                                     .padding(vertical = 6.dp, horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                     AppIcon(app, app.label, repository, revision, iconSize)
