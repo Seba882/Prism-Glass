@@ -1,8 +1,18 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
 }
+
+// Release signing: key.properties (local, git-ignored) or PRISM_* environment variables (CI secrets).
+// Without them release builds stay unsigned. The keystore itself is never stored in the repository.
+val signingProps = Properties().apply {
+    rootProject.file("key.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) }
+}
+fun signingValue(property: String, env: String): String? = signingProps.getProperty(property) ?: System.getenv(env)
+val releaseStore = signingValue("storeFile", "PRISM_KEYSTORE")
 
 android {
     namespace = "com.prismglass.launcher"
@@ -28,8 +38,17 @@ android {
             buildConfigField("boolean", "DISCOVER_AVAILABLE", "false")
         }
     }
+    signingConfigs {
+        if (releaseStore != null) create("release") {
+            storeFile = file(releaseStore)
+            storePassword = signingValue("storePassword", "PRISM_KEYSTORE_PASSWORD")
+            keyAlias = signingValue("keyAlias", "PRISM_KEY_ALIAS")
+            keyPassword = signingValue("keyPassword", "PRISM_KEY_PASSWORD")
+        }
+    }
     buildTypes {
         getByName("release") {
+            if (releaseStore != null) signingConfig = signingConfigs.getByName("release")
             isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
