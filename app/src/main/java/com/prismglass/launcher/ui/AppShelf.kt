@@ -97,7 +97,8 @@ private fun ShelfRow(
 ) {
     val prefs = LocalLauncherPreferences.current
     // Fixed height, so an empty second row still opens as visible space (and a drop target).
-    Row(Modifier.fillMaxWidth().height(SHELF_ICON + 16.dp).padding(vertical = 2.dp)) {
+    val icon = prefs.shelf.iconSize.dp
+    Row(Modifier.fillMaxWidth().height(icon + 16.dp).padding(vertical = 2.dp)) {
         repeat(columns) { column ->
             val app = apps.getOrNull(column)
             Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
@@ -106,11 +107,9 @@ private fun ShelfRow(
                     .combinedClickable(onLongClickLabel = optionsLabel, onLongClick = { onMenu(app) }) { onLaunch(app) }
                     .semantics { contentDescription = app.label }.testTag("shelf:${app.key}")
                     .onGloballyPositioned { onItemBounds(app.key, it.boundsInRoot()) }, contentAlignment = Alignment.Center) {
-                    AppIcon(app, app.label, repository, revision, minOf(prefs.iconSize.dp, SHELF_ICON))
+                    AppIcon(app, app.label, repository, revision, icon)
                 }
             }
         }
     }
 }
-
-private val SHELF_ICON = 40.dp

@@ -282,6 +282,7 @@
     <string name="shelf_handle">Pasek aplikacji</string>
     <string name="shelf_expanded">rozwinięty</string>
     <string name="shelf_collapsed">zwinięty</string>
+    <string name="shelf_icon_size">Rozmiar ikon paska</string>
     <string name="shelf_add">Dodaj do paska</string>
     <string name="shelf_remove">Usuń z paska</string>
     <string name="shelf_one_row">1 rząd (stały)</string>

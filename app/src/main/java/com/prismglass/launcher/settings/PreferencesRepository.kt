@@ -115,7 +115,8 @@ class PreferencesRepository(private val store: DataStore<Preferences>) {
                 enabled = p[bool("shelf_enabled")] ?: true,
                 rows = (p[int("shelf_rows")] ?: 2).coerceIn(ShelfSettings.ROWS),
                 columns = (p[int("shelf_columns")] ?: 5).coerceIn(ShelfSettings.COLUMNS),
-                apps = ShelfSettings.decode(p[stringSetPreferencesKey("shelf_apps")] ?: emptySet())),
+                apps = ShelfSettings.decode(p[stringSetPreferencesKey("shelf_apps")] ?: emptySet()),
+                iconSize = (p[int("shelf_icon_size")] ?: 40).coerceIn(ShelfSettings.ICON_SIZES)),
             aiFolders = AiFolderSettings(
                 enabled = p[bool("ai_folders_enabled")] ?: false,
                 offlineOnly = p[bool("ai_offline_only")] ?: false,
@@ -185,6 +186,7 @@ class PreferencesRepository(private val store: DataStore<Preferences>) {
             p[int("shelf_rows")] = v.shelf.rows.coerceIn(ShelfSettings.ROWS)
             p[int("shelf_columns")] = v.shelf.columns.coerceIn(ShelfSettings.COLUMNS)
             p[stringSetPreferencesKey("shelf_apps")] = ShelfSettings.encode(v.shelf.apps)
+            p[int("shelf_icon_size")] = v.shelf.iconSize.coerceIn(ShelfSettings.ICON_SIZES)
             p[bool("ai_folders_enabled")] = v.aiFolders.enabled
             p[bool("ai_offline_only")] = v.aiFolders.offlineOnly
             p[str("ai_endpoint")] = v.aiFolders.endpoint.take(256).ifBlank { AiFolderSettings().endpoint }

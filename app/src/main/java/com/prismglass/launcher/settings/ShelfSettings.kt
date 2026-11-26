@@ -3,7 +3,7 @@ package com.prismglass.launcher.settings
 /** Slide-up app shelf above the dock. The user chooses the apps and their order. */
 data class ShelfSettings(
     val enabled: Boolean = true, val rows: Int = 2, val columns: Int = 5,
-    val apps: List<String> = emptyList(),
+    val apps: List<String> = emptyList(), val iconSize: Int = 40,
 ) {
     val capacity: Int get() = rows * columns
     operator fun contains(appKey: String) = appKey in apps
@@ -25,6 +25,8 @@ data class ShelfSettings(
         val ROWS = 1..2
         val COLUMNS = 3..8
         const val MAX_APPS = 16
+        /** Shelf icons have their own size (dp), independent of the home screen icons. */
+        val ICON_SIZES = 28..56
 
         /** DataStore has no ordered list: entries are stored as "NN|appKey" in a string set. */
         fun encode(apps: List<String>): Set<String> = apps.distinct().take(MAX_APPS)

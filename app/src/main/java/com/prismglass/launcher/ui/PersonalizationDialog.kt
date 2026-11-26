@@ -137,6 +137,7 @@ fun PersonalizationDialog(model: LauncherViewModel, apps: List<LauncherApp>, sys
                                     }
                                 }
                                 NumberRow(stringResource(R.string.shelf_columns), prefs.shelf.columns, ShelfSettings.COLUMNS, "shelfColumns") { model.updatePreferences { p -> p.copy(shelf = p.shelf.copy(columns = it)) } }
+                                SettingSlider(stringResource(R.string.shelf_icon_size), prefs.shelf.iconSize, ShelfSettings.ICON_SIZES, "shelfIconSize") { model.updatePreferences { p -> p.copy(shelf = p.shelf.copy(iconSize = it)) } }
                                 TextButton(onClick = { shelfPicker = true }, modifier = Modifier.testTag("shelfPick")) {
                                     Text(stringResource(R.string.shelf_choose, prefs.shelf.apps.size, ShelfSettings.MAX_APPS))
                                 }

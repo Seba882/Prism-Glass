@@ -37,4 +37,11 @@ class ShelfSettingsTest {
         assertSame(full, full.insert("new"))
         assertFalse(full.canAccept("new")); assertTrue(full.canAccept("k1"))
     }
+    @Test fun shelfIconSizePersistsAndIsClamped() {
+        val big = LauncherPreferences(shelf = ShelfSettings(iconSize = 52))
+        assertEquals(52, PreferencesRepository.decode(PreferencesRepository.snapshot(big)).shelf.iconSize)
+        val tooBig = LauncherPreferences(shelf = ShelfSettings(iconSize = 200))
+        assertEquals(ShelfSettings.ICON_SIZES.last, PreferencesRepository.decode(PreferencesRepository.snapshot(tooBig)).shelf.iconSize)
+        assertEquals(40, PreferencesRepository.decode(androidx.datastore.preferences.core.emptyPreferences()).shelf.iconSize)
+    }
 }
