@@ -58,11 +58,12 @@ fun AssistantScreen(model: LauncherViewModel, onClose: () -> Unit) {
         val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
         if (result.resultCode == Activity.RESULT_OK && !text.isNullOrBlank()) model.sendChat(text)
     }
-    val speechIntent = remember {
+    val listeningPrompt = stringResource(R.string.assistant_listening)
+    val speechIntent = remember(listeningPrompt) {
         Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pl-PL")
-            .putExtra(RecognizerIntent.EXTRA_PROMPT, context.getString(R.string.assistant_listening))
+            .putExtra(RecognizerIntent.EXTRA_PROMPT, listeningPrompt)
     }
     val canListen = remember { speechIntent.resolveActivity(context.packageManager) != null }
     fun send() { if (input.isNotBlank()) { model.sendChat(input); input = "" } }
