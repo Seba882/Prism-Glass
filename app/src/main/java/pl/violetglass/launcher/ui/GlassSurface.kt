@@ -70,15 +70,21 @@ private fun PurpleBackground(modifier: Modifier) {
     val policy = LocalGlassPolicy.current
     val colors = MaterialTheme.colorScheme
     val dark = colors.background.luminance() < .5f
+    val accent = LocalLauncherPreferences.current.accentColor
+    val isViolet = AccentPalette.opaque(accent) == AccentPalette.VIOLET
+    fun tone(violet: Long, amount: Float, toward: Int) = if (isViolet) Color(violet) else Color(AccentPalette.mix(accent, toward, amount))
+    val gradientStart = if (dark) tone(0xFF291746, .65f, 0xFF000000.toInt()) else tone(0xFFECE0FC, .82f, -1)
+    val glow = tone(0xFF9563DB, .2f, -1)
+    val ribbonColor = tone(0xFFBFA2F4, .5f, -1)
     Canvas(modifier) {
         drawRect(colors.background)
         if (policy.enabled) {
             drawRect(Brush.linearGradient(listOf(
-                if (dark) Color(0xFF291746) else Color(0xFFECE0FC),
+                gradientStart,
                 colors.background, if (dark) Color(0xFF141E36) else Color(0xFFE1EBFF)),
                 start = Offset.Zero, end = Offset(size.width, size.height)))
             if (policy.mode != GlassMode.LITE) {
-                drawCircle(Brush.radialGradient(listOf(Color(0xFF9563DB).copy(alpha = if (dark) .30f else .20f), Color.Transparent),
+                drawCircle(Brush.radialGradient(listOf(glow.copy(alpha = if (dark) .30f else .20f), Color.Transparent),
                     center = Offset(size.width * .15f, size.height * .25f), radius = size.width * .8f),
                     radius = size.width * .8f, center = Offset(size.width * .15f, size.height * .25f))
                 // Fixed sculpted ribbons create depth without an idle animation/render loop.
@@ -86,7 +92,7 @@ private fun PurpleBackground(modifier: Modifier) {
                     moveTo(-size.width * .1f, size.height * .68f)
                     cubicTo(size.width * .5f, size.height * .35f, size.width * .4f, size.height * .9f, size.width * 1.1f, size.height * .55f)
                 }
-                drawPath(ribbon, Color(0xFFBFA2F4).copy(alpha = if (dark) .14f else .23f),
+                drawPath(ribbon, ribbonColor.copy(alpha = if (dark) .14f else .23f),
                     style = androidx.compose.ui.graphics.drawscope.Stroke(width = size.width * .16f))
                 drawPath(ribbon, Color.White.copy(alpha = if (dark) .07f else .22f),
                     style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5.dp.toPx()))
@@ -116,11 +122,8 @@ fun GlassSurface(
     val progress by animateFloatAsState(if (entered) 1f else 0f, tween(if (active) policy.durationMillis else 0), label = "glassEntrance")
     val colors = MaterialTheme.colorScheme
     val dark = colors.background.luminance() < .5f
-    val violet = when {
-        compact -> Color(0xFF8F63C5)
-        dark -> Color(0xFF4C3071)
-        else -> Color(0xFFE2CCFA)
-    }
+    val accent = LocalLauncherPreferences.current.accentColor
+    val violet = Color(pl.violetglass.launcher.settings.AccentPalette.glassTint(accent, dark, compact))
     val glassTint = if (target == GlassTarget.SEARCH) lerp(violet, colors.onSurface, .09f) else violet
     val density = LocalDensity.current
     val radius = with(density) { blur.dp.toPx() }

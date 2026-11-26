@@ -106,6 +106,7 @@ fun PersonalizationDialog(model: LauncherViewModel, apps: List<LauncherApp>, sys
                                     RadioRow(stringResource(when(mode) { ThemeMode.SYSTEM -> R.string.theme_system; ThemeMode.LIGHT -> R.string.theme_light; ThemeMode.DARK -> R.string.theme_dark }),
                                         prefs.theme == mode, "theme:${mode.name}") { model.updatePreferences { it.copy(theme = mode) } }
                                 }
+                                AccentPicker(prefs.accentColor) { color -> model.updatePreferences { it.copy(accentColor = color) } }
                             }
                             Section.ICONS -> {
                                 BadgeSettings(model)

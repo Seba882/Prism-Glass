@@ -194,6 +194,7 @@
     <string name="theme_system">Zgodny z systemem</string>
     <string name="theme_light">Jasny</string>
     <string name="theme_dark">Ciemny</string>
+    <string name="accent_color">Kolor akcentu</string>
     <string name="dock_visible">Pokaż dock</string>
     <string name="dock_background">Tło docka</string>
     <string name="dock_height">Wysokość docka</string>

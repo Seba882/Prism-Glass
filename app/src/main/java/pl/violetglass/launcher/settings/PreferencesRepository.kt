@@ -35,6 +35,7 @@ data class LauncherPreferences(
     val drawerCategories: Map<String, Set<String>> = emptyMap(),
     val autoAddNewApps: Boolean = false,
     val petGameEnabled: Boolean = false,
+    val accentColor: Int = AccentPalette.DEFAULT,
 )
 fun defaultGestures() = DesktopGesture.entries.associateWith {
     GestureBinding(when (it) {
@@ -71,6 +72,7 @@ class PreferencesRepository(private val store: DataStore<Preferences>) {
         fun decode(p: Preferences): LauncherPreferences = LauncherPreferences(
             autoAddNewApps = p[bool("auto_add_new_apps")] ?: false,
             petGameEnabled = p[bool("pet_game_enabled")] ?: false,
+            accentColor = AccentPalette.opaque(p[int("accent_color")] ?: AccentPalette.DEFAULT),
             badgesEnabled = p[bool("badges_enabled")] ?: true,
             badgeStyle = enum(p[str("badge_style")], BadgeStyle.NUMBER),
             iconPack = p[str("icon_pack")]?.takeIf { it.isEmpty() || validPackage(it) } ?: "",
@@ -118,6 +120,7 @@ class PreferencesRepository(private val store: DataStore<Preferences>) {
         private fun encode(p: MutablePreferences, v: LauncherPreferences) {
             p[bool("auto_add_new_apps")] = v.autoAddNewApps
             p[bool("pet_game_enabled")] = v.petGameEnabled
+            p[int("accent_color")] = AccentPalette.opaque(v.accentColor)
             if (!v.autoAddNewApps) p.remove(knownApps)
             p[bool("badges_enabled")] = v.badgesEnabled; p[str("badge_style")] = v.badgeStyle.name
             p[str("icon_pack")] = v.iconPack.takeIf { it.isEmpty() || validPackage(it) } ?: ""

@@ -72,7 +72,7 @@ class MainActivity : ComponentActivity() {
                 LocalBackupPicker provides BackupPicker(
                     export = { runCatching { backupExport.launch("Violet-Glass-${java.time.LocalDate.now()}.json") }.onFailure { model.notify(R.string.backup_picker_error) } },
                     open = { runCatching { backupImport.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }.onFailure { model.notify(R.string.backup_picker_error) } })) {
-                VioletTheme(preferences.theme) {
+                VioletTheme(preferences.theme, preferences.accentColor) {
                     pl.violetglass.launcher.ui.GlassHost {
                     LauncherScreen(model, homeEvent, isDefault, ::requestHome, ::openHomeSettings, systemActions)
                     BackupProgress(model)
