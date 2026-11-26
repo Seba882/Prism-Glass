@@ -12,7 +12,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -132,7 +131,7 @@ fun PersonalizationDialog(model: LauncherViewModel, apps: List<LauncherApp>, sys
                                 Toggle(stringResource(R.string.shelf_enabled), prefs.shelf.enabled, "shelfEnabled") { model.updatePreferences { p -> p.copy(shelf = p.shelf.copy(enabled = it)) } }
                                 Text(stringResource(R.string.shelf_rows), style = MaterialTheme.typography.titleSmall)
                                 ShelfSettings.ROWS.forEach { rows ->
-                                    RadioRow(pluralStringResource(R.plurals.shelf_rows_value, rows, rows), prefs.shelf.rows == rows, "shelfRows:$rows") {
+                                    RadioRow(stringResource(if (rows == 1) R.string.shelf_one_row else R.string.shelf_two_rows), prefs.shelf.rows == rows, "shelfRows:$rows") {
                                         model.updatePreferences { p -> p.copy(shelf = p.shelf.copy(rows = rows)) }
                                     }
                                 }

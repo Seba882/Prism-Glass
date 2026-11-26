@@ -95,12 +95,13 @@ private fun ShelfRow(
     onItemBounds: (String, androidx.compose.ui.geometry.Rect) -> Unit,
 ) {
     val prefs = LocalLauncherPreferences.current
-    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+    // Fixed height, so an empty second row still opens as visible space (and a drop target).
+    Row(Modifier.fillMaxWidth().height(SHELF_ICON + 16.dp).padding(vertical = 2.dp)) {
         repeat(columns) { column ->
             val app = apps.getOrNull(column)
             Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
                 // Small icons without labels, like the Microsoft Launcher dock.
-                if (app != null) Box(Modifier.fillMaxWidth().height(SHELF_ICON + 16.dp)
+                if (app != null) Box(Modifier.fillMaxSize()
                     .combinedClickable(onLongClickLabel = optionsLabel, onLongClick = { onMenu(app) }) { onLaunch(app) }
                     .semantics { contentDescription = app.label }.testTag("shelf:${app.key}")
                     .onGloballyPositioned { onItemBounds(app.key, it.boundsInRoot()) }, contentAlignment = Alignment.Center) {

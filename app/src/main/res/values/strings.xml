@@ -221,12 +221,8 @@
     <string name="shelf_collapsed">zwinięty</string>
     <string name="shelf_add">Dodaj do paska</string>
     <string name="shelf_remove">Usuń z paska</string>
-    <plurals name="shelf_rows_value">
-        <item quantity="one">%d rząd</item>
-        <item quantity="few">%d rzędy</item>
-        <item quantity="many">%d rzędów</item>
-        <item quantity="other">%d rzędu</item>
-    </plurals>
+    <string name="shelf_one_row">1 rząd (stały)</string>
+    <string name="shelf_two_rows">2 rzędy (drugi wysuwany)</string>
     <string name="ai_folders_title">Foldery AI</string>
     <string name="ai_folders_intro">Nowe aplikacje trafiają do Twoich istniejących folderów. Aplikacje już rozmieszczone nigdy nie są przenoszone. Przy dużej pewności aplikacja trafia od razu do folderu, w pozostałych przypadkach na pulpicie pojawia się propozycja.</string>
     <string name="ai_folders_enabled">Sortuj nowe aplikacje do folderów</string>
