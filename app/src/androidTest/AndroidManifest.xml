@@ -5,7 +5,7 @@
         <activity android:name="com.prismglass.launcher.fixtures.TestNotificationActivity" android:exported="true" android:theme="@android:style/Theme.Material.Light.NoActionBar" />
         <provider android:name="com.prismglass.launcher.fixtures.NotificationFixtureProvider" android:authorities="com.prismglass.launcher.test.notifications" android:exported="true" />
         <provider android:name="com.prismglass.launcher.fixtures.BackupFixtureProvider" android:authorities="com.prismglass.launcher.test.backup" android:exported="true" />
-        <receiver android:name="com.prismglass.launcher.fixtures.TestAlternativeWidgetProvider" android:exported="false" android:label="Drugi widget Violet">
+        <receiver android:name="com.prismglass.launcher.fixtures.TestAlternativeWidgetProvider" android:exported="false" android:label="Drugi widget Prism">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/test_alternative_widget_info" />
         </receiver>
