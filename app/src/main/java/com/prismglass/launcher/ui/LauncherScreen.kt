@@ -236,6 +236,10 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
     }
     val openMenu: (ItemPayload) -> Unit = { menu = it }
     var shelfExpanded by rememberSaveable { mutableStateOf(false) }
+    // Drop zone of the shelf: its bounds extended a little upwards and down to the screen edge.
+    var shelfArea by remember { mutableStateOf(Rect.Zero) }
+    val shelfSlop = with(LocalDensity.current) { 16.dp.toPx() }
+    val shelfItems = remember { mutableStateMapOf<String, Rect>() }
     val shelfApps = remember(prefs.shelf, apps, prefs.hiddenApps) { prefs.shelf.apps.filter { it !in prefs.hiddenApps }.mapNotNull { apps[it] } }
     val folderSuggestions by model.folderSuggestions.collectAsStateWithLifecycle()
     val launchShelf: (LauncherApp) -> Unit = { app -> if (!model.repository.launch(app)) { model.refresh(); notify(launchError) } }
@@ -328,14 +332,23 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
             drag = it.copy(point = point, moved = moved)
             if (moved) {
                 showApps = false; placement = null
+                if (prefs.shelf.enabled && it.payload.appKey != null && shelfArea.contains(point)) shelfExpanded = true
                 if (folderId != null && !folderArea.contains(point)) folderId = null
             }
         }
     })
     val endDrag by rememberUpdatedState<() -> Unit>({
         drag?.let { session ->
+            val shelfKey = session.payload.appKey
             if (!session.moved) menu = session.payload
-            else {
+            else if (shelfKey != null && prefs.shelf.enabled && shelfArea.contains(session.point)) {
+                // Drop on the shelf: drawer apps are added, desktop/dock/folder shortcuts are moved.
+                if (prefs.shelf.canAccept(shelfKey)) {
+                    val before = shelfItems.entries.firstOrNull { it.value.contains(session.point) }?.key
+                    model.updatePreferences { p -> p.copy(shelf = p.shelf.insert(shelfKey, before)) }
+                    session.payload.itemId?.let { model.removeItem(it) }
+                }
+            } else {
                 val target = targetAt(session.point)
                 if (target != null) {
                     val (slot, bounds) = target
@@ -565,7 +578,11 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
                 if (showShelf) AppShelf(shelfApps, model.repository, state.revision,
                     shelfExpanded, { shelfExpanded = it }, launchShelf, prefs.shelf.rows, prefs.shelf.columns,
                     labelTint(com.prismglass.launcher.settings.LabelColor.AUTO, labelBackdrop),
-                    onMenu = { app -> openMenu(ItemPayload(appKey = app.key, title = app.label)) })
+                    onMenu = { app -> openMenu(ItemPayload(appKey = app.key, title = app.label)) },
+                    modifier = Modifier.onGloballyPositioned { val b = it.boundsInRoot(); shelfArea = Rect(b.left, b.top - shelfSlop, b.right, Float.MAX_VALUE) },
+                    dropActive = drag?.moved == true && drag?.payload?.appKey != null && shelfArea.contains(drag!!.point),
+                    onItemBounds = { key, bounds -> shelfItems[key] = bounds })
+                LaunchedEffect(showShelf) { if (!showShelf) shelfArea = Rect.Zero }
                 val swipeUpOpensApps = prefs.gestures[com.prismglass.launcher.settings.DesktopGesture.SWIPE_UP]?.action == com.prismglass.launcher.settings.GestureAction.APPS
                 if (!drawerHere && !(showShelf && swipeUpOpensApps)) {
                     val openAppsLabel = stringResource(R.string.open_apps_gesture)

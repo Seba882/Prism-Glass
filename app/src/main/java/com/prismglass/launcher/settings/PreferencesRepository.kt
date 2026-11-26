@@ -93,7 +93,7 @@ class PreferencesRepository(private val store: DataStore<Preferences>) {
             accentColor = AccentPalette.opaque(p[int("accent_color")] ?: AccentPalette.DEFAULT),
             shelf = ShelfSettings(
                 enabled = p[bool("shelf_enabled")] ?: true,
-                rows = (p[int("shelf_rows")] ?: 1).coerceIn(ShelfSettings.ROWS),
+                rows = (p[int("shelf_rows")] ?: 2).coerceIn(ShelfSettings.ROWS),
                 columns = (p[int("shelf_columns")] ?: 5).coerceIn(ShelfSettings.COLUMNS),
                 apps = ShelfSettings.decode(p[stringSetPreferencesKey("shelf_apps")] ?: emptySet())),
             aiFolders = AiFolderSettings(

@@ -2,7 +2,7 @@ package com.prismglass.launcher.settings
 
 /** Slide-up app shelf above the dock. The user chooses the apps and their order. */
 data class ShelfSettings(
-    val enabled: Boolean = true, val rows: Int = 1, val columns: Int = 5,
+    val enabled: Boolean = true, val rows: Int = 2, val columns: Int = 5,
     val apps: List<String> = emptyList(),
 ) {
     val capacity: Int get() = rows * columns
@@ -13,6 +13,14 @@ data class ShelfSettings(
         apps.size >= MAX_APPS -> this
         else -> copy(apps = apps + appKey)
     }
+    /** Drag and drop: moves or inserts [appKey] before [before] (or at the end). Full shelf ignores new apps. */
+    fun insert(appKey: String, before: String? = null): ShelfSettings {
+        if (appKey !in apps && apps.size >= MAX_APPS || before == appKey) return this
+        val rest = apps - appKey
+        val index = before?.takeIf { it != appKey }?.let { rest.indexOf(it) }?.takeIf { it >= 0 } ?: rest.size
+        return copy(apps = rest.subList(0, index) + appKey + rest.subList(index, rest.size))
+    }
+    fun canAccept(appKey: String) = appKey in apps || apps.size < MAX_APPS
     companion object {
         val ROWS = 1..2
         val COLUMNS = 3..8

@@ -27,4 +27,14 @@ class ShelfSettingsTest {
         assertEquals(2, shelf.rows); assertEquals(3, shelf.columns)
         assertEquals(listOf("a", "b"), shelf.apps)
     }
+    @Test fun dropInsertsBeforeTargetOrMovesWithinShelf() {
+        val shelf = ShelfSettings(apps = listOf("a", "b", "c"))
+        assertEquals(listOf("a", "x", "b", "c"), shelf.insert("x", before = "b").apps)
+        assertEquals(listOf("a", "b", "c", "x"), shelf.insert("x").apps)
+        assertEquals(listOf("c", "a", "b"), shelf.insert("c", before = "a").apps)
+        assertSame(shelf, shelf.insert("b", before = "b")) // dropped on itself: unchanged
+        val full = ShelfSettings(apps = (1..ShelfSettings.MAX_APPS).map { "k$it" })
+        assertSame(full, full.insert("new"))
+        assertFalse(full.canAccept("new")); assertTrue(full.canAccept("k1"))
+    }
 }

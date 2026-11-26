@@ -19,6 +19,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -34,8 +36,8 @@ import com.prismglass.launcher.apps.LauncherApp
 import com.prismglass.launcher.settings.GlassTarget
 
 /**
- * User-chosen apps in 1–2 rows at the very bottom of the home screen (Microsoft Launcher style).
- * The handle opens the shelf with a tap or an upward swipe and closes it with a downward swipe.
+ * User-chosen apps at the very bottom of the home screen (Microsoft Launcher style).
+ * Row 1 is always visible; with two rows, a swipe up or a tap on the handle reveals row 2.
  */
 @Composable
 fun AppShelf(
@@ -43,54 +45,68 @@ fun AppShelf(
     expanded: Boolean, onExpandedChange: (Boolean) -> Unit, onLaunch: (LauncherApp) -> Unit,
     rows: Int, columns: Int, handleColor: Color,
     onMenu: (LauncherApp) -> Unit = {},
+    modifier: Modifier = Modifier,
+    dropActive: Boolean = false,
+    onItemBounds: (String, androidx.compose.ui.geometry.Rect) -> Unit = { _, _ -> },
 ) {
-    val prefs = LocalLauncherPreferences.current
     val handleLabel = stringResource(R.string.shelf_handle)
     val optionsLabel = stringResource(R.string.item_options)
     val state = stringResource(if (expanded) R.string.shelf_expanded else R.string.shelf_collapsed)
-    Column(Modifier.fillMaxWidth()) {
-        Box(Modifier.fillMaxWidth().height(32.dp).testTag("shelfHandle")
+    val expandable = rows > 1
+    val swipe = Modifier.pointerInput(expandable, expanded) {
+        if (!expandable) return@pointerInput
+        var distance = 0f
+        detectVerticalDragGestures(onDragStart = { distance = 0f },
+            onDragEnd = {
+                if (distance < -16.dp.toPx()) onExpandedChange(true)
+                else if (distance > 16.dp.toPx()) onExpandedChange(false)
+            },
+            onVerticalDrag = { change, amount -> change.consume(); distance += amount })
+    }
+    // Microsoft Launcher style: the first row is always visible at the bottom,
+    // swiping up (or tapping the handle) reveals the second row above it.
+    Column(modifier.fillMaxWidth().then(swipe)) {
+        if (expandable) Box(Modifier.fillMaxWidth().height(24.dp).testTag("shelfHandle")
             .semantics { contentDescription = handleLabel; stateDescription = state }
-            .pointerInput(expanded) {
-                var distance = 0f
-                detectVerticalDragGestures(onDragStart = { distance = 0f },
-                    onDragEnd = {
-                        if (distance < -16.dp.toPx()) onExpandedChange(true)
-                        else if (distance > 16.dp.toPx()) onExpandedChange(false)
-                    },
-                    onVerticalDrag = { change, amount -> change.consume(); distance += amount })
-            }
             .clickable(onClickLabel = handleLabel) { onExpandedChange(!expanded) }, contentAlignment = Alignment.Center) {
             Box(Modifier.size(width = if (expanded) 28.dp else 40.dp, height = 4.dp)
-                .background(handleColor.copy(alpha = .75f), RoundedCornerShape(2.dp)))
+                .background(if (dropActive) MaterialTheme.colorScheme.primary else handleColor.copy(alpha = .75f), RoundedCornerShape(2.dp)))
         }
-        AnimatedVisibility(expanded, enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
-            exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()) {
-            GlassSurface(GlassTarget.DOCK, Modifier.fillMaxWidth().padding(horizontal = 4.dp).padding(bottom = 4.dp).testTag("appShelf")) {
-                if (apps.isEmpty()) {
-                    Text(stringResource(R.string.shelf_empty), Modifier.fillMaxWidth().padding(16.dp),
-                        style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
-                } else Column(Modifier.fillMaxWidth().padding(vertical = 6.dp, horizontal = 4.dp)) {
-                    val visible = apps.take(rows * columns)
-                    val usedRows = ((visible.size + columns - 1) / columns).coerceIn(1, rows)
-                    repeat(usedRows) { row ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-                            repeat(columns) { column ->
-                                val app = visible.getOrNull(row * columns + column)
-                                Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
-                                    if (app != null) Column(Modifier.fillMaxWidth()
-                                        .combinedClickable(onLongClickLabel = optionsLabel, onLongClick = { onMenu(app) }) { onLaunch(app) }
-                                        .semantics { if (!prefs.labels) contentDescription = app.label }.testTag("shelf:${app.key}"),
-                                        horizontalAlignment = Alignment.CenterHorizontally) {
-                                        AppIcon(app, app.label, repository, revision, minOf(prefs.iconSize, 48).dp)
-                                        if (prefs.labels) Text(app.label, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                            fontSize = minOf(prefs.labelSize, 12).sp, color = LocalContentColor.current,
-                                            modifier = Modifier.padding(top = 3.dp, start = 2.dp, end = 2.dp))
-                                    }
-                                }
-                            }
-                        }
-                    }
+        GlassSurface(GlassTarget.DOCK, Modifier.fillMaxWidth().padding(horizontal = 4.dp).padding(bottom = 4.dp).testTag("appShelf")) {
+            if (apps.isEmpty()) {
+                Text(stringResource(R.string.shelf_empty), Modifier.fillMaxWidth().padding(16.dp),
+                    style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+            } else Column(Modifier.fillMaxWidth().padding(vertical = 6.dp, horizontal = 4.dp)) {
+                if (expandable) AnimatedVisibility(expanded, enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
+                    exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut()) {
+                    ShelfRow(apps.drop(columns).take(columns), columns, repository, revision, optionsLabel, onLaunch, onMenu, onItemBounds)
+                }
+                ShelfRow(apps.take(columns), columns, repository, revision, optionsLabel, onLaunch, onMenu, onItemBounds)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShelfRow(
+    apps: List<LauncherApp>, columns: Int, repository: AppsRepository, revision: Long, optionsLabel: String,
+    onLaunch: (LauncherApp) -> Unit, onMenu: (LauncherApp) -> Unit,
+    onItemBounds: (String, androidx.compose.ui.geometry.Rect) -> Unit,
+) {
+    val prefs = LocalLauncherPreferences.current
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        repeat(columns) { column ->
+            val app = apps.getOrNull(column)
+            Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
+                if (app != null) Column(Modifier.fillMaxWidth()
+                    .combinedClickable(onLongClickLabel = optionsLabel, onLongClick = { onMenu(app) }) { onLaunch(app) }
+                    .semantics { if (!prefs.labels) contentDescription = app.label }.testTag("shelf:${app.key}")
+                    .onGloballyPositioned { onItemBounds(app.key, it.boundsInRoot()) },
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    AppIcon(app, app.label, repository, revision, minOf(prefs.iconSize, 48).dp)
+                    if (prefs.labels) Text(app.label, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        fontSize = minOf(prefs.labelSize, 12).sp, color = LocalContentColor.current,
+                        modifier = Modifier.padding(top = 3.dp, start = 2.dp, end = 2.dp))
                 }
             }
         }

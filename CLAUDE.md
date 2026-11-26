@@ -22,7 +22,7 @@ Wariant do testów: `fdroidDebug` (emulator arm64, API 31+).
 1. Zmiana nazwy – zrobione.
 2. Wybór koloru akcentu (`accentColor` w `LauncherPreferences`, `PrismTheme(mode, accent)`, `AccentPicker`) – zrobione.
 3. **Foldery z AI (Gemini)** – zrobione: `ai/` (`AppClassifier`, `OfflineClassifier`, `AiProtocol`, `GeminiClassifier`, `FolderAssistant`, `SecretStore`), `LayoutEngine.addAppToFolder`, `ui/AiFolderControls.kt`, `ui/FolderSuggestionCard.kt`. Pewność ≥ 0,8 → od razu do folderu, niżej → karta propozycji na pulpicie (nie systemowe powiadomienie). Offline: folder nazwany jak producent (0,95), wspólny producent/kategoria Androida → tylko propozycja. Rozmieszczonych aplikacji nigdy nie przenosimy.
-4. **Pasek aplikacji** na samym dole ekranu (pod dockiem), wysuwany uchwytem: aplikacje wybrane przez użytkownika (kolejność dodania, 1–2 rzędy, 3–8 w rzędzie, max 16), bez historii uruchomień – `settings/ShelfSettings.kt`, `ui/AppShelf.kt`, menu „Dodaj do paska/Usuń z paska”, ustawienia w sekcji Dock. Gdy pasek jest włączony, szuflada otwiera się gestem w górę na pulpicie.
+4. **Pasek aplikacji** na samym dole ekranu (pod dockiem), wysuwany uchwytem: aplikacje wybrane przez użytkownika (kolejność dodania, 1. rząd zawsze widoczny, 2. rząd wysuwany jak w Microsoft Launcherze, 3–8 w rzędzie, max 16, przeciąganie z szuflady/pulpitu), bez historii uruchomień – `settings/ShelfSettings.kt`, `ui/AppShelf.kt`, menu „Dodaj do paska/Usuń z paska”, ustawienia w sekcji Dock. Gdy pasek jest włączony, szuflada otwiera się gestem w górę na pulpicie.
 5. **Czat/głos z AI** (pl-PL): Gemini bezpośrednio albo `/api/conversation/process` Home Assistanta.
 
 ## Zasady AI
