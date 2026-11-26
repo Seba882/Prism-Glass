@@ -13,6 +13,7 @@ import com.prismglass.launcher.pet.petDataStore
 import java.io.File
 import androidx.lifecycle.SavedStateHandle
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.filterNotNull
 import com.prismglass.launcher.R
 import com.prismglass.launcher.settings.*
 import com.prismglass.launcher.widgets.PendingWidget
@@ -38,6 +39,10 @@ import kotlinx.coroutines.sync.withLock
 import com.prismglass.launcher.workspace.*
 import com.prismglass.launcher.apps.AppsRepository
 import com.prismglass.launcher.apps.LauncherApp
+import com.prismglass.launcher.ai.AiException
+import com.prismglass.launcher.ai.FolderPlanner
+import com.prismglass.launcher.ai.FolderSuggestion
+import com.prismglass.launcher.ai.messageRes
 import com.prismglass.launcher.apps.appUsageDataStore
 
 data class AppsState(val apps: List<LauncherApp> = emptyList(), val loading: Boolean = true, val failed: Boolean = false, val revision: Long = 0)
@@ -160,7 +165,7 @@ class LauncherViewModel(application: Application, private val savedStateHandle: 
         withContext(Dispatchers.IO) {
             val bytes = edits.withLock {
                 backupRestorer.recover()
-                BackupCodec.encode(BackupCodec.capture(requireNotNull(layoutRepository.state.first()),
+                BackupCodec.encode(BackupCodec.capture(requireNotNull(layoutRepository.state.filterNotNull().first()),
                     preferencesRepository.data.first(), pet = petPreferences.settings.first()))
             }
             requireNotNull(getApplication<Application>().contentResolver.openOutputStream(uri, "wt")).use { it.write(bytes); it.flush() }
@@ -240,16 +245,18 @@ class LauncherViewModel(application: Application, private val savedStateHandle: 
 
     private suspend fun reconcileNewApps(apps: List<LauncherApp>) {
         try {
-            if (!preferencesRepository.data.first().autoAddNewApps) return
+            if (preferencesRepository.data.first().let { !it.autoAddNewApps && !it.aiFolders.enabled }) return
             backupRestorer.recover()
             val prefs = preferencesRepository.data.first()
-            if (!prefs.autoAddNewApps) return
+            if (!prefs.autoAddNewApps && !prefs.aiFolders.enabled) return
             val byPackage = apps.distinctBy { it.component.packageName }.associateBy { it.component.packageName }
             val previous = preferencesRepository.knownAutoAddPackages()
             if (byPackage.keys == previous) return
             if (previous != null && !prefs.locked) {
                 val added = byPackage.values.filter { it.component.packageName !in previous && it.key !in prefs.hiddenApps }
-                if (added.isNotEmpty()) layoutRepository.edit { start ->
+                // AI folders run outside the edits lock: the network call must not block the app list.
+                if (added.isNotEmpty() && prefs.aiFolders.enabled) viewModelScope.launch { sortIntoFolders(added, manual = false) }
+                else if (added.isNotEmpty()) layoutRepository.edit { start ->
                     added.fold(start) { layout, app -> LayoutEngine.addNewApp(layout, app.key, app.label) }
                 }
             }
@@ -261,6 +268,92 @@ class LauncherViewModel(application: Application, private val savedStateHandle: 
         }
     }
 
+    // ---- AI folders (step 3): only NEW or unplaced apps are ever put into folders ----
+    private val secrets = com.prismglass.launcher.ai.SecretStore(application)
+    private val folderAssistant = com.prismglass.launcher.ai.FolderAssistant(application, secrets)
+    private val mutableHasAiKey = MutableStateFlow(secrets.hasApiKey())
+    val hasAiKey = mutableHasAiKey.asStateFlow()
+    private val mutableSuggestions = MutableStateFlow<List<FolderSuggestion>>(emptyList())
+    val folderSuggestions = mutableSuggestions.asStateFlow()
+    data class AiStatus(val running: Boolean = false, val placed: Int = 0, val suggested: Int = 0, val error: AiException.Reason? = null)
+    private val mutableAiStatus = MutableStateFlow(AiStatus())
+    val aiStatus = mutableAiStatus.asStateFlow()
+
+    fun setAiFolders(enabled: Boolean) {
+        viewModelScope.launch {
+            edits.withLock {
+                try {
+                    backupRestorer.recover()
+                    val packages = if (enabled) repository.load().mapTo(HashSet()) { it.component.packageName } else emptySet()
+                    preferencesRepository.setAiFolders(enabled, packages)
+                    if (!enabled) mutableSuggestions.value = emptyList()
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { notices.send(R.string.preferences_save_error) }
+            }
+        }
+    }
+    fun saveAiKey(value: String) {
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { secrets.setApiKey(value) }
+                mutableHasAiKey.value = true; notices.send(R.string.ai_key_saved)
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { notices.send(R.string.ai_key_error) }
+        }
+    }
+    fun clearAiKey() {
+        viewModelScope.launch { withContext(Dispatchers.IO) { secrets.clear() }; mutableHasAiKey.value = false }
+    }
+    /** Manual action: classify every app that is not placed anywhere on the desktop, dock or in a folder. */
+    fun assignUnassigned() {
+        viewModelScope.launch {
+            val prefs = preferencesRepository.data.first()
+            if (prefs.locked) { messages.send(LayoutRejected.Reason.LOCKED); return@launch }
+            val layout = layoutRepository.state.filterNotNull().first()
+            sortIntoFolders(FolderPlanner.unassigned(state.value.apps.ifEmpty { repository.load() }, layout, prefs.hiddenApps), manual = true)
+        }
+    }
+    private suspend fun sortIntoFolders(apps: List<LauncherApp>, manual: Boolean) {
+        if (apps.isEmpty()) { if (manual) mutableAiStatus.value = AiStatus(); return }
+        mutableAiStatus.value = AiStatus(running = true)
+        try {
+            val prefs = preferencesRepository.data.first()
+            val plan = folderAssistant.plan(apps, layoutRepository.state.filterNotNull().first(), prefs.aiFolders)
+            var placed = 0
+            edits.withLock {
+                backupRestorer.recover()
+                if (preferencesRepository.data.first().locked) return@withLock
+                layoutRepository.edit { start ->
+                    var layout = start
+                    plan.place.forEach { (app, choice) ->
+                        val next = runCatching { LayoutEngine.addAppToFolder(layout, app.key, app.label, choice.folderId) }.getOrDefault(layout)
+                        if (next !== layout) placed++
+                        layout = next
+                    }
+                    // Without a folder proposal, a new app falls back to the regular "add to desktop" behaviour.
+                    if (!manual && prefs.autoAddNewApps) plan.unmatched.forEach { app -> layout = LayoutEngine.addNewApp(layout, app.key, app.label) }
+                    layout
+                }
+            }
+            mutableSuggestions.value = (mutableSuggestions.value.filterNot { old -> plan.suggest.any { it.appKey == old.appKey } } + plan.suggest)
+            mutableAiStatus.value = AiStatus(placed = placed, suggested = plan.suggest.size, error = plan.aiError)
+            plan.aiError?.let { notices.send(it.messageRes()) }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) {
+            mutableAiStatus.value = AiStatus(error = AiException.Reason.RESPONSE)
+            notices.send(R.string.layout_save_error)
+        }
+    }
+    fun acceptSuggestion(suggestion: FolderSuggestion, folderId: String = suggestion.folderId) {
+        mutableSuggestions.value = mutableSuggestions.value.filterNot { it.appKey == suggestion.appKey }
+        editLayout { LayoutEngine.addAppToFolder(it, suggestion.appKey, suggestion.label, folderId) }
+    }
+    fun dismissSuggestion(suggestion: FolderSuggestion) {
+        mutableSuggestions.value = mutableSuggestions.value.filterNot { it.appKey == suggestion.appKey }
+        viewModelScope.launch {
+            if (preferencesRepository.data.first().autoAddNewApps) editLayout { LayoutEngine.addNewApp(it, suggestion.appKey, suggestion.label) }
+        }
+    }
     fun refresh() { refresh.tryEmit(Unit) }
     fun retryLayout() { restartLayout.value++ }
 

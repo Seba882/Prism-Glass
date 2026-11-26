@@ -156,6 +156,17 @@ object LayoutEngine {
         return place(addPage(state), ItemPayload(appKey = appKey, title = title), Slot(pageContainer(state.config.pages), 0), merge = false)
     }
 
+    /**
+     * Puts a new app into an existing top-level folder. Apps whose package is already placed
+     * anywhere (desktop, dock or folder) are never moved: the state is returned unchanged.
+     */
+    fun addAppToFolder(state: LayoutState, appKey: String, title: String, folderId: String): LayoutState {
+        if (state.items.any { appPackage(it.appKey) == appPackage(appKey) }) return state
+        val folder = state.items.find { it.id == folderId } ?: reject()
+        if (!folder.isFolder || folder.container.startsWith("folder:")) reject()
+        return place(state, ItemPayload(appKey = appKey, title = title), firstFree(state, folderContainer(folderId)), merge = false)
+    }
+
     fun removePackage(state: LayoutState, packageName: String): LayoutState {
         val removed = state.items.filter { appPackage(it.appKey) == packageName }
         val ids = removed.mapTo(HashSet()) { it.id }

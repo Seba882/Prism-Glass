@@ -242,6 +242,7 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
         com.prismglass.launcher.apps.FrequentApps.top(appUsage, System.currentTimeMillis(), prefs.frequentBar.count, apps.keys,
             prefs.frequentBar.pinned, prefs.frequentBar.excluded + prefs.hiddenApps + dockKeys).mapNotNull { apps[it] }
     }
+    val folderSuggestions by model.folderSuggestions.collectAsStateWithLifecycle()
     val launchFrequent: (LauncherApp) -> Unit = { app -> if (!model.launchApp(app)) { model.refresh(); notify(launchError) } }
     val drawerCanDismiss by rememberUpdatedState(showApps && menu == null && drag == null && !editDrawerCategories)
     val dismissDrawer by rememberUpdatedState(closeDrawer)
@@ -556,6 +557,8 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
                             }
                         }
                     }
+                    if (folderSuggestions.isNotEmpty() && placement == null) FolderSuggestionCard(folderSuggestions, layout, apps,
+                        model.repository, state.revision, model::acceptSuggestion, model::dismissSuggestion)
                     if (prefs.frequentBar.enabled && !landscape && placement == null) FrequentAppsBar(frequentApps, model.repository, state.revision,
                         frequentExpanded, { frequentExpanded = it }, launchFrequent, prefs.frequentBar.count,
                         labelTint(com.prismglass.launcher.settings.LabelColor.AUTO, labelBackdrop),

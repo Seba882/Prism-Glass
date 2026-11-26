@@ -37,6 +37,13 @@ data class LauncherPreferences(
     val petGameEnabled: Boolean = false,
     val accentColor: Int = AccentPalette.DEFAULT,
     val frequentBar: FrequentBarSettings = FrequentBarSettings(),
+    val aiFolders: AiFolderSettings = AiFolderSettings(),
+)
+/** Non-secret AI options. The API key is kept separately in [com.prismglass.launcher.ai.SecretStore]. */
+data class AiFolderSettings(
+    val enabled: Boolean = false, val offlineOnly: Boolean = false,
+    val endpoint: String = com.prismglass.launcher.ai.GeminiClassifier.DEFAULT_ENDPOINT,
+    val model: String = com.prismglass.launcher.ai.GeminiClassifier.DEFAULT_MODEL,
 )
 data class FrequentBarSettings(
     val enabled: Boolean = true, val count: Int = 5,
@@ -59,8 +66,18 @@ class PreferencesRepository(private val store: DataStore<Preferences>) {
     suspend fun setAutoAddNewApps(enabled: Boolean, packages: Set<String>) {
         store.edit { prefs ->
             prefs[bool("auto_add_new_apps")] = enabled
-            if (enabled) prefs[knownApps] = packages else prefs.remove(knownApps)
+            trackNewApps(prefs, enabled || prefs[bool("ai_folders_enabled")] == true, packages)
         }
+    }
+    suspend fun setAiFolders(enabled: Boolean, packages: Set<String>) {
+        store.edit { prefs ->
+            prefs[bool("ai_folders_enabled")] = enabled
+            trackNewApps(prefs, enabled || prefs[bool("auto_add_new_apps")] == true, packages)
+        }
+    }
+    /** Start tracking from the current snapshot so already installed apps are never treated as new. */
+    private fun trackNewApps(prefs: MutablePreferences, tracking: Boolean, packages: Set<String>) {
+        if (!tracking) prefs.remove(knownApps) else if (prefs[knownApps] == null) prefs[knownApps] = packages
     }
     suspend fun knownAutoAddPackages() = store.data.first()[knownApps]
     suspend fun rememberAutoAddPackages(packages: Set<String>) {
@@ -83,6 +100,11 @@ class PreferencesRepository(private val store: DataStore<Preferences>) {
                 count = (p[int("frequent_bar_count")] ?: 5).coerceIn(FrequentBarSettings.COUNT_RANGE),
                 pinned = p[stringSetPreferencesKey("frequent_bar_pinned")] ?: emptySet(),
                 excluded = p[stringSetPreferencesKey("frequent_bar_excluded")] ?: emptySet()),
+            aiFolders = AiFolderSettings(
+                enabled = p[bool("ai_folders_enabled")] ?: false,
+                offlineOnly = p[bool("ai_offline_only")] ?: false,
+                endpoint = p[str("ai_endpoint")]?.take(256)?.takeIf { it.isNotBlank() } ?: AiFolderSettings().endpoint,
+                model = p[str("ai_model")]?.take(64)?.takeIf { it.isNotBlank() } ?: AiFolderSettings().model),
             badgesEnabled = p[bool("badges_enabled")] ?: true,
             badgeStyle = enum(p[str("badge_style")], BadgeStyle.NUMBER),
             iconPack = p[str("icon_pack")]?.takeIf { it.isEmpty() || validPackage(it) } ?: "",
@@ -135,7 +157,11 @@ class PreferencesRepository(private val store: DataStore<Preferences>) {
             p[int("frequent_bar_count")] = v.frequentBar.count.coerceIn(FrequentBarSettings.COUNT_RANGE)
             p[stringSetPreferencesKey("frequent_bar_pinned")] = v.frequentBar.pinned
             p[stringSetPreferencesKey("frequent_bar_excluded")] = v.frequentBar.excluded
-            if (!v.autoAddNewApps) p.remove(knownApps)
+            p[bool("ai_folders_enabled")] = v.aiFolders.enabled
+            p[bool("ai_offline_only")] = v.aiFolders.offlineOnly
+            p[str("ai_endpoint")] = v.aiFolders.endpoint.take(256).ifBlank { AiFolderSettings().endpoint }
+            p[str("ai_model")] = v.aiFolders.model.take(64).ifBlank { AiFolderSettings().model }
+            if (!v.autoAddNewApps && !v.aiFolders.enabled) p.remove(knownApps)
             p[bool("badges_enabled")] = v.badgesEnabled; p[str("badge_style")] = v.badgeStyle.name
             p[str("icon_pack")] = v.iconPack.takeIf { it.isEmpty() || validPackage(it) } ?: ""
             p[stringSetPreferencesKey("icon_overrides")] = decodeIconChoices(v.iconOverrides).map { (key, choice) -> encodeIconChoice(key, choice) }.toSet()
