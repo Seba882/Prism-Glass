@@ -237,7 +237,7 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
     val openMenu: (ItemPayload) -> Unit = { menu = it }
     var frequentExpanded by rememberSaveable { mutableStateOf(false) }
     val appUsage by model.appUsage.collectAsStateWithLifecycle()
-    val dockKeys = workspace.layout?.items?.filter { it.container == DOCK }?.mapNotNull { it.appKey }?.toSet() ?: emptySet()
+    val dockKeys = remember(layout) { layout?.items?.filter { it.container == DOCK }?.mapNotNull { it.appKey }?.toSet() ?: emptySet() }
     val frequentApps = remember(appUsage, apps, prefs.frequentBar, prefs.hiddenApps, dockKeys) {
         com.prismglass.launcher.apps.FrequentApps.top(appUsage, System.currentTimeMillis(), prefs.frequentBar.count, apps.keys,
             prefs.frequentBar.pinned, prefs.frequentBar.excluded + prefs.hiddenApps + dockKeys).mapNotNull { apps[it] }
@@ -558,7 +558,8 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
                     }
                     if (prefs.frequentBar.enabled && !landscape && placement == null) FrequentAppsBar(frequentApps, model.repository, state.revision,
                         frequentExpanded, { frequentExpanded = it }, launchFrequent, prefs.frequentBar.count,
-                        labelTint(com.prismglass.launcher.settings.LabelColor.AUTO, labelBackdrop))
+                        labelTint(com.prismglass.launcher.settings.LabelColor.AUTO, labelBackdrop),
+                        onMenu = { app -> openMenu(ItemPayload(appKey = app.key, title = app.label)) })
                     if (prefs.dockVisible && !landscape) WorkspaceDock(layout, apps, model.repository, state.revision, pageRegistry, selected, placement != null, selectSlot, launch, openMenu, compact)
                     }
                     if (prefs.dockVisible && landscape) WorkspaceSideDock(layout, apps, model.repository, state.revision, pageRegistry, selected, placement != null, selectSlot, launch, openMenu)

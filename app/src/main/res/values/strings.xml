@@ -195,6 +195,14 @@
     <string name="theme_light">Jasny</string>
     <string name="theme_dark">Ciemny</string>
     <string name="accent_color">Kolor akcentu</string>
+    <string name="accent_violet">Fioletowy</string>
+    <string name="accent_blue">Niebieski</string>
+    <string name="accent_teal">Morski</string>
+    <string name="accent_green">Zielony</string>
+    <string name="accent_orange">Pomarańczowy</string>
+    <string name="accent_red">Czerwony</string>
+    <string name="accent_pink">Różowy</string>
+    <string name="accent_graphite">Grafitowy</string>
     <string name="frequent_bar">Najczęściej używane</string>
     <string name="frequent_bar_enabled">Wysuwany pasek nad dockiem</string>
     <string name="frequent_bar_count">Liczba aplikacji w pasku</string>

@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,12 +41,14 @@ fun FrequentAppsBar(
     apps: List<LauncherApp>, repository: AppsRepository, revision: Long,
     expanded: Boolean, onExpandedChange: (Boolean) -> Unit, onLaunch: (LauncherApp) -> Unit,
     slots: Int, handleColor: androidx.compose.ui.graphics.Color,
+    onMenu: (LauncherApp) -> Unit = {},
 ) {
     val prefs = LocalLauncherPreferences.current
     val handleLabel = stringResource(R.string.frequent_bar_handle)
+    val optionsLabel = stringResource(R.string.item_options)
     val state = stringResource(if (expanded) R.string.frequent_bar_expanded else R.string.frequent_bar_collapsed)
     Column(Modifier.fillMaxWidth()) {
-        Box(Modifier.fillMaxWidth().height(22.dp).testTag("frequentHandle")
+        Box(Modifier.fillMaxWidth().height(32.dp).testTag("frequentHandle")
             .semantics { contentDescription = handleLabel; stateDescription = state }
             .pointerInput(expanded) {
                 var distance = 0f
@@ -70,8 +73,9 @@ fun FrequentAppsBar(
                     repeat(slots) { index ->
                         val app = apps.getOrNull(index)
                         Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
-                            if (app != null) Column(Modifier.fillMaxWidth().clickable { onLaunch(app) }
-                                .semantics { contentDescription = app.label }.testTag("frequent:${app.key}"),
+                            if (app != null) Column(Modifier.fillMaxWidth()
+                                .combinedClickable(onLongClickLabel = optionsLabel, onLongClick = { onMenu(app) }) { onLaunch(app) }
+                                .semantics { if (!prefs.labels) contentDescription = app.label }.testTag("frequent:${app.key}"),
                                 horizontalAlignment = Alignment.CenterHorizontally) {
                                 AppIcon(app, app.label, repository, revision, minOf(prefs.iconSize, 48).dp)
                                 if (prefs.labels) Text(app.label, maxLines = 1, overflow = TextOverflow.Ellipsis,

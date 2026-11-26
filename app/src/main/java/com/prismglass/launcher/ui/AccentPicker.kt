@@ -2,7 +2,7 @@ package com.prismglass.launcher.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
@@ -15,7 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.prismglass.launcher.R
@@ -29,12 +29,19 @@ fun AccentPicker(selected: Int, onSelect: (Int) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         AccentPalette.presets.forEachIndexed { index, color ->
             val active = AccentPalette.opaque(selected) == color
-            Box(Modifier.size(44.dp).clip(CircleShape)
-                .border(if (active) 3.dp else 1.dp, if (active) MaterialTheme.colorScheme.onSurface else Color.White.copy(alpha = .5f), CircleShape)
-                .padding(if (active) 6.dp else 3.dp).clip(CircleShape).background(Color(color))
-                .semantics { this.selected = active }
-                .clickable(role = Role.RadioButton) { onSelect(color) }
-                .testTag("accent:$index"), contentAlignment = Alignment.Center) {}
+            val name = stringResource(ACCENT_NAMES.getOrElse(index) { R.string.accent_color })
+            // 48 dp touch target with a named, selectable radio item for screen readers.
+            Box(Modifier.size(48.dp).clip(CircleShape)
+                .selectable(selected = active, role = Role.RadioButton) { onSelect(color) }
+                .semantics { contentDescription = name }
+                .testTag("accent:$index"), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(44.dp).clip(CircleShape)
+                    .border(if (active) 3.dp else 1.dp, if (active) MaterialTheme.colorScheme.onSurface else Color.White.copy(alpha = .5f), CircleShape)
+                    .padding(if (active) 6.dp else 3.dp).clip(CircleShape).background(Color(color)))
+            }
         }
     }
 }
+
+private val ACCENT_NAMES = listOf(R.string.accent_violet, R.string.accent_blue, R.string.accent_teal, R.string.accent_green,
+    R.string.accent_orange, R.string.accent_red, R.string.accent_pink, R.string.accent_graphite)
