@@ -1,6 +1,8 @@
 package com.prismglass.launcher.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -11,7 +13,6 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,13 +28,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.prismglass.launcher.R
 import com.prismglass.launcher.apps.AppsRepository
 import com.prismglass.launcher.apps.LauncherApp
-import com.prismglass.launcher.settings.GlassTarget
 
 /**
  * User-chosen apps at the very bottom of the home screen (Microsoft Launcher style).
@@ -72,10 +70,13 @@ fun AppShelf(
             Box(Modifier.size(width = if (expanded) 28.dp else 40.dp, height = 4.dp)
                 .background(if (dropActive) MaterialTheme.colorScheme.primary else handleColor.copy(alpha = .75f), RoundedCornerShape(2.dp)))
         }
-        GlassSurface(GlassTarget.DOCK, Modifier.fillMaxWidth().padding(horizontal = 4.dp).padding(bottom = 4.dp).testTag("appShelf")) {
+        // Collapsed: icons sit directly on the wallpaper. Expanded: a dark translucent panel behind both rows.
+        val panel by animateColorAsState(if (expanded && expandable) Color.Black.copy(alpha = .55f) else Color.Transparent, label = "shelfPanel")
+        Box(Modifier.fillMaxWidth().background(panel).padding(bottom = 4.dp).testTag("appShelf")) {
             if (apps.isEmpty()) {
                 Text(stringResource(R.string.shelf_empty), Modifier.fillMaxWidth().padding(16.dp),
-                    style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                    style = MaterialTheme.typography.bodySmall.copy(shadow = androidx.compose.ui.graphics.Shadow(Color.Black, blurRadius = 6f)),
+                    color = Color.White, textAlign = TextAlign.Center)
             } else Column(Modifier.fillMaxWidth().padding(vertical = 6.dp, horizontal = 4.dp)) {
                 if (expandable) AnimatedVisibility(expanded, enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
                     exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut()) {
@@ -98,17 +99,16 @@ private fun ShelfRow(
         repeat(columns) { column ->
             val app = apps.getOrNull(column)
             Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
-                if (app != null) Column(Modifier.fillMaxWidth()
+                // Small icons without labels, like the Microsoft Launcher dock.
+                if (app != null) Box(Modifier.fillMaxWidth().height(SHELF_ICON + 16.dp)
                     .combinedClickable(onLongClickLabel = optionsLabel, onLongClick = { onMenu(app) }) { onLaunch(app) }
-                    .semantics { if (!prefs.labels) contentDescription = app.label }.testTag("shelf:${app.key}")
-                    .onGloballyPositioned { onItemBounds(app.key, it.boundsInRoot()) },
-                    horizontalAlignment = Alignment.CenterHorizontally) {
-                    AppIcon(app, app.label, repository, revision, minOf(prefs.iconSize, 48).dp)
-                    if (prefs.labels) Text(app.label, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        fontSize = minOf(prefs.labelSize, 12).sp, color = LocalContentColor.current,
-                        modifier = Modifier.padding(top = 3.dp, start = 2.dp, end = 2.dp))
+                    .semantics { contentDescription = app.label }.testTag("shelf:${app.key}")
+                    .onGloballyPositioned { onItemBounds(app.key, it.boundsInRoot()) }, contentAlignment = Alignment.Center) {
+                    AppIcon(app, app.label, repository, revision, minOf(prefs.iconSize.dp, SHELF_ICON))
                 }
             }
         }
     }
 }
+
+private val SHELF_ICON = 40.dp

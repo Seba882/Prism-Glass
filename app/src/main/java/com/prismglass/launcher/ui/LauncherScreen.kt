@@ -219,11 +219,20 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
     val apps = remember(state.apps) { state.apps.associateBy { it.key } }
     val selectedCategory = drawerCategory?.takeIf { it in prefs.drawerCategories }
     val categoryApps = prefs.drawerCategories[selectedCategory]
-    val visible = remember(state.apps, query, prefs.hiddenApps, prefs.reverseApps, categoryApps) {
+    // Microsoft Launcher style drawer: folders on top, then apps that are not in a drawer folder.
+    // Searching or filtering by category always shows every matching app.
+    val browsingAll = query.isBlank() && categoryApps == null
+    val drawerFolders = remember(layout) { layout?.items.orEmpty().filter { it.isFolder && it.container == DRAWER }.sortedBy { it.title.lowercase() } }
+    val inDrawerFolders = remember(layout, drawerFolders) { drawerFolders.flatMapTo(HashSet()) { f -> layout?.children(f.id).orEmpty().mapNotNull { it.appKey } } }
+    val visible = remember(state.apps, query, prefs.hiddenApps, prefs.reverseApps, categoryApps, inDrawerFolders) {
         state.apps.filter { it.key !in prefs.hiddenApps && (categoryApps == null || it.key in categoryApps) &&
+            (!browsingAll || it.key !in inDrawerFolders) &&
             AppSearch.matches(it.label, it.component.packageName, query) }
             .let { if (prefs.reverseApps) it.reversed() else it }
     }
+    val shownDrawerFolders = if (browsingAll) drawerFolders else emptyList()
+    var newDrawerFolder by remember { mutableStateOf(false) }
+    var folderPicker by remember { mutableStateOf<ItemPayload?>(null) }
     val notify: (String) -> Unit = { message -> scope.launch { snackbar.showSnackbar(message) } }
     val launch: (LayoutItem) -> Unit = { item ->
         if (item.isWidget) menu = ItemPayload(item.id, title = item.title)
@@ -310,8 +319,8 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
             registry.sources.values.lastOrNull { (bounds, payload) ->
                 val item = layout.items.find { it.id == payload.itemId }
                 val visibleLayer = when {
-                    showApps -> payload.itemId == null
                     folderId != null -> item?.container == folderContainer(folderId!!)
+                    showApps -> payload.itemId == null
                     else -> item?.container == pageContainer(desktopPage) || item?.container == DOCK
                 }
                 bounds.contains(point) && visibleLayer
@@ -498,6 +507,7 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(stringResource(R.string.all_apps), Modifier.weight(1f),
                             style = MaterialTheme.typography.headlineSmall.copy(shadow = textShadow))
+                        DrawerAction({ newDrawerFolder = true }, Modifier.testTag("newDrawerFolder"), stringResource(R.string.drawer_new_folder))
                         DrawerAction(closeDrawer, Modifier.testTag("homeButton"), stringResource(R.string.home))
                     }
                     DrawerSearchField(query, { query = it }, Modifier.testTag("appSearch").focusRequester(searchFocus))
@@ -521,14 +531,16 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
                                     Text(stringResource(R.string.load_error), style = LocalTextStyle.current.copy(shadow = textShadow))
                                     Button(onClick = model::refresh) { Text(stringResource(R.string.retry)) }
                                 }
-                                visible.isEmpty() -> Text(stringResource(when {
+                                visible.isEmpty() && shownDrawerFolders.isEmpty() -> Text(stringResource(when {
                                     query.isNotBlank() -> R.string.no_results
                                     selectedCategory != null -> R.string.drawer_category_empty
                                     else -> R.string.no_apps
                                 }), style = LocalTextStyle.current.copy(shadow = textShadow))
                                 else -> AppDrawer(visible, model.repository, state.revision, pageRegistry,
                                     { if (!model.repository.launch(it)) { model.refresh(); notify(launchError) } },
-                                    openMenu, Modifier.fillMaxSize(), gridState)
+                                    openMenu, Modifier.fillMaxSize(), gridState,
+                                    folders = shownDrawerFolders, layout = layout, appsByKey = apps,
+                                    onOpenFolder = { folderId = it.id })
                             }
                         }
                     }
@@ -600,7 +612,7 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
         }
         }
         val folder = layout?.items?.find { it.id == folderId && it.isFolder }
-        if (folder != null && !drawerHere && screen == pager.currentPage) {
+        if (folder != null && screen == pager.currentPage) {
             FolderOverlay(folder, layout, apps, model.repository, state.revision, registry,
                 { folderId = null }, launch, openMenu, onBounds = { folderArea = it })
         }
@@ -708,6 +720,7 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
                 expandedFolder = item?.isExpandedFolder == true,
                 onUninstall = apps[payload.appKey]?.takeIf { model.repository.canUninstall(it) }?.let { app -> ({ systemActions.uninstall(app) }) },
                 onIcon = { editingIcon = payload },
+                onAddToFolder = payload.appKey?.takeIf { item?.isFolder != true }?.let { { folderPicker = payload } },
                 inShelf = payload.appKey?.takeIf { item?.isFolder != true }?.let { it in prefs.shelf },
                 onToggleShelf = { payload.appKey?.let { key -> model.updatePreferences { p -> p.copy(shelf = p.shelf.toggle(key)) } } },
                 onAdd = { container -> model.add(payload, if (container == "home") pageContainer(desktopPage) else container) },
@@ -720,6 +733,10 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
         }
         rename?.let { item -> NameDialog(stringResource(if (item.isFolder) R.string.folder_name else R.string.shortcut_name), item.title,
             { rename = null }, { name -> model.editLayout { LayoutEngine.rename(it, item.id, name) } }) }
+        if (newDrawerFolder) NameDialog(stringResource(R.string.drawer_new_folder_title), "", { newDrawerFolder = false },
+            { names -> model.editLayout { LayoutEngine.addFolders(it, DRAWER, names.split(',', ';', '\n')) } }, maxLength = 1000)
+        folderPicker?.let { payload -> FolderPickerDialog(layout.items.filter { it.isFolder && !it.container.startsWith("folder:") },
+            { folderPicker = null }) { target -> folderPicker = null; model.editLayout { LayoutEngine.addToFolder(it, payload, target.id) } } }
         if (newFolder) NameDialog(stringResource(R.string.folder_name), stringResource(R.string.new_folder), { newFolder = false },
             { name -> model.editLayout { LayoutEngine.addFolder(it, pageContainer(desktopPage), name) } })
         if (layoutDialog) LayoutDialog(layout.config, { layoutDialog = false },

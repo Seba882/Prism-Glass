@@ -111,6 +111,8 @@ object AiProtocol {
     fun prompt(apps: List<AppDescriptor>, folders: List<FolderDescriptor>): String = buildString {
         appendLine("Jesteś asystentem launchera Androida. Przypisz każdą NOWĄ aplikację do jednego z ISTNIEJĄCYCH folderów użytkownika.")
         appendLine("Zasady: używaj wyłącznie nazw folderów z listy, nie twórz nowych. Jeśli żaden folder nie pasuje, zwróć pusty folder \"\".")
+        appendLine("Folder nazwany jak producent aplikacji (np. Microsoft, Google) ma pierwszeństwo przed folderem tematycznym.")
+        appendLine("Folderów typu „Różne/Inne” używaj tylko, gdy nic innego nie pasuje, z niską pewnością.")
         appendLine("confidence to liczba 0–1: 0.9+ tylko gdy dopasowanie jest oczywiste.")
         appendLine()
         appendLine("Foldery (nazwa: przykładowe aplikacje):")

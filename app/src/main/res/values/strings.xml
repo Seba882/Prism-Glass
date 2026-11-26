@@ -203,6 +203,12 @@
     <string name="accent_red">Czerwony</string>
     <string name="accent_pink">Różowy</string>
     <string name="accent_graphite">Grafitowy</string>
+    <string name="drawer_new_folder">Nowy folder</string>
+    <string name="drawer_new_folder_title">Nowe foldery w szufladzie (kilka nazw oddziel przecinkami)</string>
+    <string name="add_to_folder">Dodaj do folderu…</string>
+    <string name="no_folders">Nie masz jeszcze folderów. Utwórz je przyciskiem „Nowy folder” w liście aplikacji.</string>
+    <string name="folder_in_drawer">szuflada</string>
+    <string name="folder_on_desktop">pulpit</string>
     <string name="shelf">Pasek aplikacji</string>
     <string name="shelf_enabled">Pasek aplikacji na dole ekranu</string>
     <string name="shelf_rows">Liczba rzędów</string>

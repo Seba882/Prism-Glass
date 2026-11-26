@@ -15,6 +15,7 @@ object LayoutEngine {
     private fun reject(reason: LayoutRejected.Reason = LayoutRejected.Reason.INVALID): Nothing = throw LayoutRejected(reason)
     private fun capacity(state: LayoutState, container: String): Int = when {
         container == DOCK -> state.config.dockSlots
+        container == DRAWER -> MAX_DRAWER_FOLDERS
         container.startsWith("page:") -> {
             val page = container.removePrefix("page:").toIntOrNull() ?: reject()
             if (page !in 0 until state.config.pages) reject()
@@ -118,6 +119,22 @@ object LayoutEngine {
         return state.copy(items = state.items + LayoutItem(UUID.randomUUID().toString(), title = title.trim().ifEmpty { "Folder" }.take(48), container = container, position = slot.position)).also(::validate)
     }
 
+    /** Creates several folders at once, e.g. "Dokumenty, Dom, Firma". Existing names are skipped. */
+    fun addFolders(state: LayoutState, container: String, titles: List<String>): LayoutState {
+        val existing = state.items.filter { it.isFolder && it.container == container }.mapTo(HashSet()) { it.title.trim().lowercase() }
+        return titles.map { it.trim().take(48) }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
+            .filter { it.lowercase() !in existing }
+            .fold(state) { next, title -> addFolder(next, container, title) }
+    }
+
+    /** Manual "add to folder": adds the app unless that folder already contains it; layout items are moved. */
+    fun addToFolder(state: LayoutState, payload: ItemPayload, folderId: String): LayoutState {
+        val folder = state.items.find { it.id == folderId } ?: reject()
+        if (!folder.isFolder || folder.container.startsWith("folder:")) reject()
+        if (payload.itemId == null && state.children(folderId).any { it.appKey == payload.appKey }) return state
+        return place(state, payload, firstFree(state, folderContainer(folderId)), merge = false)
+    }
+
     fun resizeFolder(state: LayoutState, id: String, expanded: Boolean): LayoutState {
         val folder = state.items.find { it.id == id && it.isFolder && it.container.startsWith("page:") } ?: reject()
         val span = if (expanded) 2 else 1
@@ -174,6 +191,7 @@ object LayoutEngine {
     }
 
     private const val MAX_PAGES = 10
+    const val MAX_DRAWER_FOLDERS = 64
 
     fun addPage(state: LayoutState): LayoutState {
         if (state.config.pages >= MAX_PAGES) reject(LayoutRejected.Reason.LIMIT)

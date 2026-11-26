@@ -4,6 +4,8 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 
 const val DOCK = "dock"
+/** Folders shown at the top of the app drawer (Microsoft Launcher style). */
+const val DRAWER = "drawer"
 fun pageContainer(page: Int) = "page:$page"
 fun folderContainer(id: String) = "folder:$id"
 

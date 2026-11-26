@@ -165,7 +165,7 @@ object BackupCodec {
         require(document.createdAt >= 0 && document.layout.items.size <= MAX_ITEMS)
         document.layout.items.forEach {
             require(it.id.matches(Regex("[A-Za-z0-9_-]{1,80}")) && it.title.length in 1..256 && it.container.length <= 90)
-            require(it.container == DOCK || it.container in (0 until document.layout.config.pages).map(::pageContainer) || it.container.startsWith("folder:"))
+            require(it.container == DOCK || it.container == DRAWER || it.container in (0 until document.layout.config.pages).map(::pageContainer) || it.container.startsWith("folder:"))
             require(it.widgetId == null && (it.appKey == null || it.appKey.length in 1..1024))
             if(it.isWidget) require(it.provider!!.length <= 512 && ComponentName.unflattenFromString(it.provider) != null)
         }

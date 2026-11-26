@@ -17,10 +17,10 @@ import com.prismglass.launcher.R
 import com.prismglass.launcher.workspace.*
 
 @Composable
-fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onSave: (String) -> Unit, maxLength: Int = 48) {
     var text by rememberSaveable { mutableStateOf(initial) }
     GlassAlertDialog(onDismissRequest = onDismiss, title = { Text(title) }, text = {
-        OutlinedTextField(text, { text = it.take(48) }, singleLine = true, modifier = Modifier.testTag("nameInput"))
+        OutlinedTextField(text, { text = it.take(maxLength) }, singleLine = maxLength <= 48, modifier = Modifier.testTag("nameInput"))
     }, confirmButton = {
         TextButton(onClick = { onSave(text.trim()); onDismiss() }, enabled = text.isNotBlank(), modifier = Modifier.testTag("saveName")) { Text(stringResource(R.string.save)) }
     }, dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } })
@@ -32,6 +32,7 @@ fun ItemMenu(payload: ItemPayload, isFolder: Boolean, onDismiss: () -> Unit,
     onIcon: () -> Unit = {},
     onUninstall: (() -> Unit)? = null,
     inShelf: Boolean? = null, onToggleShelf: () -> Unit = {},
+    onAddToFolder: (() -> Unit)? = null,
     onResizeFolder: (() -> Unit)? = null,
     expandedFolder: Boolean = false,
 ) {
@@ -43,6 +44,9 @@ fun ItemMenu(payload: ItemPayload, isFolder: Boolean, onDismiss: () -> Unit,
             if (payload.itemId == null) {
                 TextButton(onClick = { onAdd("home"); onDismiss() }, enabled = !locked, modifier = Modifier.testTag("addHome")) { Text(stringResource(R.string.add_home)) }
                 TextButton(onClick = { onAdd(DOCK); onDismiss() }, enabled = !locked, modifier = Modifier.testTag("addDock")) { Text(stringResource(R.string.add_dock)) }
+            }
+            if (onAddToFolder != null) TextButton(onClick = { onAddToFolder(); onDismiss() }, enabled = !locked, modifier = Modifier.testTag("addToFolder")) {
+                Text(stringResource(R.string.add_to_folder))
             }
             if (inShelf != null) TextButton(onClick = { onToggleShelf(); onDismiss() }, modifier = Modifier.testTag("toggleShelf")) {
                 Text(stringResource(if (inShelf) R.string.shelf_remove else R.string.shelf_add))
@@ -105,3 +109,21 @@ internal fun NumberRow(label: String, value: Int, range: IntRange, key: String, 
 }
 
 
+
+/** Folder chooser for "Add to folder…": drawer folders first (alphabetically), then desktop folders. */
+@Composable
+fun FolderPickerDialog(folders: List<LayoutItem>, onDismiss: () -> Unit, onSelect: (LayoutItem) -> Unit) {
+    val sorted = folders.sortedWith(compareBy({ it.container != DRAWER }, { it.title.lowercase() }))
+    GlassAlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(R.string.add_to_folder)) }, text = {
+        if (sorted.isEmpty()) Text(stringResource(R.string.no_folders))
+        else Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
+            sorted.forEach { folder ->
+                TextButton(onClick = { onSelect(folder) }, modifier = Modifier.fillMaxWidth().testTag("pickFolder:${folder.id}")) {
+                    Text(folder.title, Modifier.weight(1f))
+                    Text(stringResource(if (folder.container == DRAWER) R.string.folder_in_drawer else R.string.folder_on_desktop),
+                        style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+    }, confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } })
+}

@@ -23,4 +23,22 @@ class AddAppToFolderTest {
         assertThrows(LayoutRejected::class.java) { LayoutEngine.addAppToFolder(state, "0:x.y.z/.M", "X", "missing") }
         assertThrows(LayoutRejected::class.java) { LayoutEngine.addAppToFolder(state, "0:x.y.z/.M", "X", "b") }
     }
+    @Test fun drawerFoldersAreCreatedInBulkWithoutDuplicates() {
+        val once = LayoutEngine.addFolders(LayoutState(), DRAWER, listOf("Dokumenty", " Dom ", "", "dokumenty", "Gry"))
+        assertEquals(listOf("Dokumenty", "Dom", "Gry"), once.items.filter { it.container == DRAWER }.map { it.title })
+        val twice = LayoutEngine.addFolders(once, DRAWER, listOf("Dom", "Nauka"))
+        assertEquals(4, twice.items.count { it.container == DRAWER })
+        LayoutEngine.validate(twice)
+    }
+    @Test fun manualAddToDrawerFolderSkipsDuplicatesAndAiSeesDrawerFolders() {
+        val start = LayoutEngine.addFolders(LayoutState(), DRAWER, listOf("Gry"))
+        val id = start.items.single().id
+        val payload = ItemPayload(appKey = "0:com.example.chess/.Main", title = "Szachy")
+        val added = LayoutEngine.addToFolder(start, payload, id)
+        assertSame(added, LayoutEngine.addToFolder(added, payload, id))
+        assertEquals(1, added.children(id).size)
+        assertEquals(listOf("Gry"), com.prismglass.launcher.ai.FolderPlanner.folders(added).map { it.title })
+        // The AI may still add new apps to a drawer folder.
+        assertEquals(2, LayoutEngine.addAppToFolder(added, "0:com.example.go/.Main", "Go", id).children(id).size)
+    }
 }

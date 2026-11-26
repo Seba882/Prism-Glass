@@ -9,6 +9,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
@@ -334,6 +337,8 @@ fun AppDrawer(
     apps: List<LauncherApp>, repository: AppsRepository, revision: Long, registry: DragRegistry,
     onLaunch: (LauncherApp) -> Unit, onMenu: (ItemPayload) -> Unit, modifier: Modifier = Modifier,
     gridState: LazyGridState = rememberLazyGridState(),
+    folders: List<LayoutItem> = emptyList(), layout: LayoutState? = null, appsByKey: Map<String, LauncherApp> = emptyMap(),
+    onOpenFolder: (LayoutItem) -> Unit = {},
 ) {
     val options = stringResource(R.string.item_options)
     val prefs = LocalLauncherPreferences.current
@@ -350,6 +355,35 @@ fun AppDrawer(
         LazyVerticalGrid(columns = GridCells.Fixed(prefs.drawerColumns), state = gridState,
             modifier = Modifier.fillMaxSize().testTag("appsGrid"), contentPadding = PaddingValues(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (layout != null) items(folders, key = { "folder:${it.id}" }) { folder ->
+                val payload = ItemPayload(folder.id, title = folder.title)
+                val children = layout.children(folder.id)
+                Column(Modifier.testTag("drawerFolder:${folder.id}")
+                    .combinedClickable(onLongClickLabel = options, onLongClick = { onMenu(payload) }) { onOpenFolder(folder) }
+                    .padding(vertical = 10.dp, horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(Modifier.size(iconSize).clip(RoundedCornerShape(iconSize * .28f))
+                        .background(Color.Black.copy(alpha = .35f)).padding(iconSize * .1f)) {
+                        Column {
+                            repeat(2) { row ->
+                                Row(Modifier.weight(1f)) {
+                                    repeat(2) { col ->
+                                        val child = children.getOrNull(row * 2 + col)
+                                        Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                                            if (child != null) AppIcon(appsByKey[child.appKey], child.title, repository, revision,
+                                                iconSize * .36f, showBadge = false)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(5.dp))
+                    DrawerAppLabel(folder.title, Modifier.fillMaxWidth(), labelStyle, outlined, maxLines, singleWordSize)
+                }
+            }
+            if (folders.isNotEmpty() && apps.isNotEmpty()) item(key = "drawerDivider", span = { GridItemSpan(maxLineSpan) }) {
+                HorizontalDivider(Modifier.padding(vertical = 4.dp), color = Color.White.copy(alpha = .35f))
+            }
             items(apps, key = { it.key }) { app ->
                 val payload = ItemPayload(appKey = app.key, title = app.label)
                 Column(Modifier.sourceBounds(registry, "drawer:${app.key}", payload).testTag("app:${app.key}")
