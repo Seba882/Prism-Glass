@@ -28,13 +28,13 @@ import com.prismglass.launcher.settings.*
 import com.prismglass.launcher.gestures.SystemActions
 import kotlin.math.roundToInt
 
-private enum class Section { DESKTOP, ICONS, DOCK, FOLDERS, AI_FOLDERS, DRAWER, SCREENS, PET, WALLPAPER, GLASS, PERFORMANCE, GESTURES, WIDGETS, HA, DISCOVER, BACKUP, ABOUT }
+private enum class Section { DESKTOP, ICONS, DOCK, FOLDERS, AI_FOLDERS, WORK_MODE, DRAWER, SCREENS, PET, WALLPAPER, GLASS, PERFORMANCE, GESTURES, WIDGETS, HA, DISCOVER, BACKUP, ABOUT }
 @Composable
 private fun sectionLabel(section: Section) = stringResource(when(section) {
     Section.PET -> R.string.pet_settings
     Section.WALLPAPER -> R.string.wallpaper_effect_settings
     Section.DESKTOP -> R.string.home; Section.ICONS -> R.string.icons; Section.DOCK -> R.string.dock_label
-    Section.FOLDERS -> R.string.folders; Section.AI_FOLDERS -> R.string.ai_folders_title; Section.DRAWER -> R.string.all_apps; Section.GESTURES -> R.string.gestures; Section.WIDGETS -> R.string.widgets
+    Section.FOLDERS -> R.string.folders; Section.AI_FOLDERS -> R.string.ai_folders_title; Section.WORK_MODE -> R.string.work_mode_title; Section.DRAWER -> R.string.all_apps; Section.GESTURES -> R.string.gestures; Section.WIDGETS -> R.string.widgets
     Section.GLASS -> R.string.glass_title; Section.PERFORMANCE -> R.string.performance
     Section.HA -> R.string.ha_settings
     Section.SCREENS -> R.string.side_panels; Section.DISCOVER -> R.string.discover_title
@@ -143,6 +143,7 @@ fun PersonalizationDialog(model: LauncherViewModel, apps: List<LauncherApp>, sys
                             }
                             Section.FOLDERS -> NumberRow(stringResource(R.string.folder_columns), prefs.folderColumns, 3..6, "folderColumns") { model.updatePreferences { p -> p.copy(folderColumns = it) } }
                             Section.AI_FOLDERS -> AiFolderControls(model)
+                            Section.WORK_MODE -> WorkModeControls(model)
                             Section.DRAWER -> {
                                 NumberRow(stringResource(R.string.drawer_columns), prefs.drawerColumns, 3..8, "drawerColumns") { model.updatePreferences { p -> p.copy(drawerColumns = it) } }
                                 Toggle(stringResource(R.string.reverse_apps), prefs.reverseApps, "reverseApps") { model.updatePreferences { p -> p.copy(reverseApps = it) } }

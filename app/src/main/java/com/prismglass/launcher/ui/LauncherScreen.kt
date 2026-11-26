@@ -225,7 +225,13 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
     var profileFilter by rememberSaveable { mutableStateOf<Boolean?>(null) } // null = all, false = personal, true = work
     val hasWorkProfile = remember(state.apps) { state.apps.any { it.isWork } }
     val browsingAll = query.isBlank() && categoryApps == null && profileFilter == null
-    val drawerFolders = remember(layout) { layout?.items.orEmpty().filter { it.isFolder && it.container == DRAWER }.sortedBy { it.title.lowercase() } }
+    // Work mode: re-evaluated every 30 s; hidden folders disappear from the drawer and the desktop.
+    val clock by produceState(java.time.LocalDateTime.now()) { while (true) { kotlinx.coroutines.delay(30_000); value = java.time.LocalDateTime.now() } }
+    val hiddenWorkFolders = com.prismglass.launcher.settings.WorkMode.hiddenFolders(prefs.workMode, clock.dayOfWeek.value, clock.hour * 60 + clock.minute)
+    val visibleLayout = remember(layout, hiddenWorkFolders) {
+        if (hiddenWorkFolders.isEmpty()) layout else layout?.let { l -> l.copy(items = l.items.filterNot { it.id in hiddenWorkFolders || it.container.removePrefix("folder:") in hiddenWorkFolders && it.container.startsWith("folder:") }) }
+    }
+    val drawerFolders = remember(layout, hiddenWorkFolders) { layout?.items.orEmpty().filter { it.isFolder && it.container == DRAWER && it.id !in hiddenWorkFolders }.sortedBy { it.title.lowercase() } }
     val inDrawerFolders = remember(layout, drawerFolders) { drawerFolders.flatMapTo(HashSet()) { f -> layout?.children(f.id).orEmpty().mapNotNull { it.appKey } } }
     val visible = remember(state.apps, query, prefs.hiddenApps, prefs.reverseApps, categoryApps, inDrawerFolders, profileFilter) {
         state.apps.filter { it.key !in prefs.hiddenApps && (categoryApps == null || it.key in categoryApps) &&
@@ -568,7 +574,7 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
                     Box(modifier = Modifier.weight(1f).fillMaxWidth().testTag("desktopPager")
                             .semantics { onLongClick(resourceValues.getString(R.string.desktop_options)) { desktopOptions = true; true } }
                             .onGloballyPositioned { if(screen == pager.currentPage) pageArea = it.boundsInRoot() }) {
-                        WorkspaceGrid(layout, page, apps, model.repository, state.revision, pageRegistry, selected, placement != null,
+                        WorkspaceGrid(visibleLayout ?: layout, page, apps, model.repository, state.revision, pageRegistry, selected, placement != null,
                             selectSlot, launch, openMenu, Modifier.fillMaxSize())
                     }
                     Row(Modifier.fillMaxWidth().height(26.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {

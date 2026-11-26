@@ -39,6 +39,7 @@ data class LauncherPreferences(
     val shelf: ShelfSettings = ShelfSettings(),
     val aiFolders: AiFolderSettings = AiFolderSettings(),
     val drawerRecentRow: Boolean = false,
+    val workMode: WorkModeSettings = WorkModeSettings(),
 )
 /** Non-secret AI options. The API key is kept separately in [com.prismglass.launcher.ai.SecretStore]. */
 data class AiFolderSettings(
@@ -95,6 +96,12 @@ class PreferencesRepository(private val store: DataStore<Preferences>) {
             petGameEnabled = p[bool("pet_game_enabled")] ?: false,
             accentColor = AccentPalette.opaque(p[int("accent_color")] ?: AccentPalette.DEFAULT),
             drawerRecentRow = p[bool("drawer_recent_row")] ?: false,
+            workMode = WorkModeSettings(
+                enabled = p[bool("work_mode_enabled")] ?: false,
+                folders = p[stringSetPreferencesKey("work_mode_folders")] ?: emptySet(),
+                days = (p[stringSetPreferencesKey("work_mode_days")] ?: setOf("1", "2", "3", "4", "5")).mapNotNull { it.toIntOrNull()?.takeIf { d -> d in 1..7 } }.toSet(),
+                start = (p[int("work_mode_start")] ?: 8 * 60).coerceIn(0, 1439),
+                end = (p[int("work_mode_end")] ?: 17 * 60).coerceIn(0, 1439)),
             shelf = ShelfSettings(
                 enabled = p[bool("shelf_enabled")] ?: true,
                 rows = (p[int("shelf_rows")] ?: 2).coerceIn(ShelfSettings.ROWS),
@@ -155,6 +162,11 @@ class PreferencesRepository(private val store: DataStore<Preferences>) {
             p[bool("pet_game_enabled")] = v.petGameEnabled
             p[int("accent_color")] = AccentPalette.opaque(v.accentColor)
             p[bool("drawer_recent_row")] = v.drawerRecentRow
+            p[bool("work_mode_enabled")] = v.workMode.enabled
+            p[stringSetPreferencesKey("work_mode_folders")] = v.workMode.folders
+            p[stringSetPreferencesKey("work_mode_days")] = v.workMode.days.filter { it in 1..7 }.map { it.toString() }.toSet()
+            p[int("work_mode_start")] = v.workMode.start.coerceIn(0, 1439)
+            p[int("work_mode_end")] = v.workMode.end.coerceIn(0, 1439)
             p[bool("shelf_enabled")] = v.shelf.enabled
             p[int("shelf_rows")] = v.shelf.rows.coerceIn(ShelfSettings.ROWS)
             p[int("shelf_columns")] = v.shelf.columns.coerceIn(ShelfSettings.COLUMNS)
