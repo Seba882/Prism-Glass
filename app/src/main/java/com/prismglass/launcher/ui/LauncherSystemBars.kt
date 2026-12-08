@@ -1,42 +1,89 @@
 package com.prismglass.launcher.ui
 
+import android.app.WallpaperColors
+import android.app.WallpaperManager
+import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.compose.LocalActivity
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.IntSize
 import com.prismglass.launcher.MainActivity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
+
+internal val LocalSystemWallpaperColors = compositionLocalOf<WallpaperColors?> { null }
 
 /** Policy follows the visible background, independent of pet animation, drag and modal state. */
 @Composable
-internal fun LauncherSystemBars(cyberBackground: Boolean, photoBackground: Boolean) {
+internal fun LauncherSystemBars(darkBackground: Boolean, systemWallpaper: Boolean, photo: ImageBitmap?) {
     val activity = LocalActivity.current as? MainActivity ?: return
     val darkTheme = MaterialTheme.colorScheme.background.luminance() < .5f
-    val lightIcons = darkTheme || cyberBackground || photoBackground
-    val configuration = LocalConfiguration.current
-    LaunchedEffect(activity, lightIcons, configuration.orientation, configuration.uiMode) {
-        activity.setSystemBarIcons(lightIcons)
+    val lightStatusIcons = when {
+        darkBackground -> true
+        photo != null -> !photoSupportsDarkStatusIcons(photo)
+        systemWallpaper -> !LocalSystemWallpaperColors.current.supportsDarkIcons()
+        else -> darkTheme
     }
-    if(photoBackground && !cyberBackground) {
-        // Wallpaper pixels are protected; a scrim keeps white icons readable even on a white photo.
-        val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-        val density = LocalDensity.current
-        Canvas(Modifier.fillMaxWidth().height(top + 8.dp).testTag("statusBarContrast")) {
-            val barHeight = with(density) { top.toPx() }
-            drawRect(Color.Black.copy(alpha = .6f), size = Size(size.width, barHeight))
-            drawRect(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .6f), Color.Transparent),
-                startY = barHeight, endY = size.height), topLeft = Offset(0f, barHeight), size = Size(size.width, size.height - barHeight))
-        }
+    val lightNavigationIcons = darkTheme || darkBackground || photo != null || systemWallpaper
+    val configuration = LocalConfiguration.current
+    LaunchedEffect(activity, lightStatusIcons, lightNavigationIcons, configuration.orientation, configuration.uiMode) {
+        activity.setSystemBarIcons(lightStatusIcons, lightNavigationIcons)
     }
 }
+
+@Composable
+internal fun rememberSystemWallpaperColors(): WallpaperColors? {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val manager = remember(context) { WallpaperManager.getInstance(context) }
+    var palette by remember(manager) { mutableStateOf<WallpaperColors?>(null) }
+    DisposableEffect(manager) {
+        val listener = WallpaperManager.OnColorsChangedListener { colors, which ->
+            if (which and WallpaperManager.FLAG_SYSTEM != 0) palette = colors
+        }
+        manager.addOnColorsChangedListener(listener, Handler(Looper.getMainLooper()))
+        palette = manager.getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
+        onDispose { manager.removeOnColorsChangedListener(listener) }
+    }
+    return palette
+}
+
+@Composable
+private fun photoSupportsDarkStatusIcons(photo: ImageBitmap): Boolean {
+    val window = LocalWindowInfo.current.containerSize
+    val barHeight = WindowInsets.statusBars.getTop(LocalDensity.current)
+    val darkIcons by produceState(false, photo, window, barHeight) {
+        if (window != IntSize.Zero && barHeight > 0) value = withContext(Dispatchers.Default) {
+            // Match the centered crop used to draw the photo, then sample its status-bar area.
+            val bitmap = photo.asAndroidBitmap()
+            val scale = maxOf(window.width.toFloat() / bitmap.width, window.height.toFloat() / bitmap.height) * 1.08f
+            val width = (window.width / scale).roundToInt().coerceIn(1, bitmap.width)
+            val height = (barHeight / scale).roundToInt().coerceIn(1, bitmap.height)
+            val top = ((bitmap.height - window.height / scale) / 2).roundToInt().coerceIn(0, bitmap.height - height)
+            WallpaperColors.fromBitmap(Bitmap.createBitmap(bitmap, (bitmap.width - width) / 2, top, width, height))
+                .supportsDarkIcons()
+        }
+    }
+    return darkIcons
+}
+
+private fun WallpaperColors?.supportsDarkIcons() =
+    this != null && colorHints and WallpaperColors.HINT_SUPPORTS_DARK_TEXT != 0

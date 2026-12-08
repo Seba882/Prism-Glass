@@ -30,6 +30,12 @@ class AssistantTest {
         val (speech, id) = HaConversation.parse("""{"response":{"speech":{"plain":{"speech":"Włączono światło"}}},"conversation_id":"c1"}""")
         assertEquals("Włączono światło", speech); assertEquals("c1", id)
     }
+    @Test fun automaticHaUsesLocalAddressOnlyOnConfiguredWifi() {
+        val auto = HaSettings(localUrl = "http://192.168.1.10:8123", remoteUrl = "https://ha.example.com",
+            connection = HaConnection.AUTO, homeWifiNetworks = setOf("my-home"))
+        assertEquals("http://192.168.1.10:8123/api/conversation/process", HaConversation.url(auto, "my-home").toString())
+        assertEquals("https://ha.example.com/api/conversation/process", HaConversation.url(auto, "other").toString())
+    }
     @Test fun settingsPersistAndDoubleTapOpensAssistantByDefault() {
         val value = AssistantSettings(AssistantBackend.HOME_ASSISTANT, true, "conversation.home")
         assertEquals(value, PreferencesRepository.decode(PreferencesRepository.snapshot(LauncherPreferences(assistant = value))).assistant)

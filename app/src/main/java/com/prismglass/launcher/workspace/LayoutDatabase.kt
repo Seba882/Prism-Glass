@@ -22,7 +22,7 @@ interface LayoutDao {
     @Query("DELETE FROM layout_items") suspend fun clearItems()
 }
 
-@Database(entities = [LayoutConfig::class, LayoutItem::class], version = 2, exportSchema = true)
+@Database(entities = [LayoutConfig::class, LayoutItem::class], version = 3, exportSchema = true)
 abstract class LayoutDatabase : RoomDatabase() {
     abstract fun layout(): LayoutDao
     companion object {
@@ -34,10 +34,15 @@ abstract class LayoutDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE layout_items ADD COLUMN spanY INTEGER NOT NULL DEFAULT 1")
             }
         }
+        val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE layout_config ADD COLUMN drawerCategoryRevision INTEGER NOT NULL DEFAULT 0")
+            }
+        }
         @Volatile private var instance: LayoutDatabase? = null
         fun get(context: Context): LayoutDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(context.applicationContext, LayoutDatabase::class.java, "workspace.db")
-                .addMigrations(MIGRATION_1_2).build().also { instance = it }
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
         }
     }
 }

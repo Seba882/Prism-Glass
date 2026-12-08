@@ -4,6 +4,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import kotlinx.coroutines.launch
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,6 +31,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextLayoutResult
@@ -39,10 +41,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.LineBreak
@@ -60,6 +65,9 @@ import com.prismglass.launcher.R
 import com.prismglass.launcher.apps.*
 import com.prismglass.launcher.workspace.*
 import com.prismglass.launcher.pet.registerPlatformSurface
+import java.util.Locale
+import kotlin.math.ceil
+import kotlin.math.sqrt
 
 internal enum class WorkspaceLabelBackdrop { SURFACE, PHOTO, DARK }
 internal val LocalWorkspaceLabelBackdrop = compositionLocalOf { WorkspaceLabelBackdrop.SURFACE }
@@ -98,51 +106,61 @@ fun WorkspaceGrid(
     resizingId: String? = null,
     onResizeWidget: (LayoutItem) -> Unit = {},
     onResizeDone: () -> Unit = {},
+    onResizeOptions: (LayoutItem) -> Unit = {},
+    pet: com.prismglass.launcher.pet.PetViewModel? = null,
 ) {
     val prefs = LocalLauncherPreferences.current
     // Size shown while a resize handle is dragged; the layout is saved only when the finger is lifted.
     var resizePreview by remember(resizingId) { mutableStateOf<LayoutItem?>(null) }
-    BoxWithConstraints(modifier) {
-        val cellWidth = maxWidth / layout.config.columns
-        val labelHeight = workspaceLabelHeight(prefs)
-        val gridHeight = maxOf(maxHeight, workspaceCellMinimumHeight(prefs, cellWidth, labelHeight) * layout.config.rows)
-        val cellHeight = gridHeight / layout.config.rows
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            Box(Modifier.fillMaxWidth().height(gridHeight)) {
-                repeat(layout.config.capacity) { position ->
-                    val slot = Slot(pageContainer(page), position)
-                    val occupant = layout.at(slot.container, position)
-                    val item = occupant?.takeIf { !it.occupiesRectangle && it.position == position }
-                    WorkspaceCell(item, slot, layout, apps, repository, revision, registry,
-                        selected == slot, placing, onSlot, onLaunch, onMenu,
-                        Modifier.offset(cellWidth * (position % layout.config.columns), cellHeight * (position / layout.config.columns))
-                            .size(cellWidth, cellHeight))
-                }
-                layout.items.filter { it.isWidget && it.container == pageContainer(page) }.forEach { stored ->
-                    val widget = resizePreview?.takeIf { it.id == stored.id } ?: stored
-                    key(widget.id, widget.widgetId) {
-                        HostedWidget(widget, registry, revision, onMenu,
-                            Modifier.offset(cellWidth * (widget.position % layout.config.columns), cellHeight * (widget.position / layout.config.columns))
-                                .size(cellWidth * widget.spanX, cellHeight * widget.spanY).padding(prefs.gap.dp)
-                                .then(if(widget.widgetId == null) Modifier else Modifier.registerPlatformSurface(
-                                    if(widget.provider?.contains("search", ignoreCase = true) == true) "search:${widget.id}" else "widget:${widget.id}")))
+    val resizingWidget = resizingId?.let { id ->
+        layout.items.find { it.id == id && it.isWidget && it.container == pageContainer(page) }
+    }
+    Column(modifier) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            val cellWidth = maxWidth / layout.config.columns
+            val labelHeight = workspaceLabelHeight(prefs)
+            val gridHeight = maxOf(maxHeight, workspaceCellMinimumHeight(prefs, cellWidth, labelHeight) * layout.config.rows)
+            val cellHeight = gridHeight / layout.config.rows
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                Box(Modifier.fillMaxWidth().height(gridHeight)) {
+                    repeat(layout.config.capacity) { position ->
+                        val slot = Slot(pageContainer(page), position)
+                        val occupant = layout.at(slot.container, position)
+                        val item = occupant?.takeIf { !it.occupiesRectangle && it.position == position }
+                        WorkspaceCell(item, slot, layout, apps, repository, revision, registry,
+                            selected == slot, placing, onSlot, onLaunch, onMenu,
+                            Modifier.offset(cellWidth * (position % layout.config.columns), cellHeight * (position / layout.config.columns))
+                                .size(cellWidth, cellHeight))
                     }
-                }
-                layout.items.filter { it.isExpandedFolder && it.container == pageContainer(page) }.forEach { folder ->
-                    key(folder.id) {
-                        ItemTile(folder, layout, apps, repository, revision, registry,
-                            onClick = { if (placing) onSlot(Slot(folder.container, folder.position)) else onLaunch(folder) },
-                            onMenu = onMenu,
-                            modifier = Modifier.offset(cellWidth * (folder.position % layout.config.columns), cellHeight * (folder.position / layout.config.columns))
-                                .size(cellWidth * folder.spanX, cellHeight * folder.spanY).padding(prefs.gap.dp),
-                            onPreviewApp = if (placing) null else onLaunch)
+                    layout.items.filter { it.isWidget && it.container == pageContainer(page) }.forEach { stored ->
+                        val widget = resizePreview?.takeIf { it.id == stored.id } ?: stored
+                        key(widget.id, widget.widgetId) {
+                            HostedWidget(widget, registry, revision, onMenu,
+                                Modifier.offset(cellWidth * (widget.position % layout.config.columns), cellHeight * (widget.position / layout.config.columns))
+                                    .size(cellWidth * widget.spanX, cellHeight * widget.spanY).padding(prefs.gap.dp)
+                                    .then(if(widget.widgetId == null && PetWidgetKind.fromProvider(widget.provider) == null) Modifier else Modifier.registerPlatformSurface(
+                                        if(widget.provider?.contains("search", ignoreCase = true) == true) "search:${widget.id}" else "widget:${widget.id}")), pet = pet)
+                        }
                     }
-                }
-                layout.items.find { it.id == resizingId && it.isWidget && it.container == pageContainer(page) }?.let { widget ->
-                    WidgetResizeFrame(widget, layout, cellWidth, cellHeight, onPreview = { resizePreview = it },
-                        onCommit = onResizeWidget, onDone = onResizeDone)
+                    layout.items.filter { it.isExpandedFolder && it.container == pageContainer(page) }.forEach { folder ->
+                        key(folder.id) {
+                            ItemTile(folder, layout, apps, repository, revision, registry,
+                                onClick = { if (placing) onSlot(Slot(folder.container, folder.position)) else onLaunch(folder) },
+                                onMenu = onMenu,
+                                modifier = Modifier.offset(cellWidth * (folder.position % layout.config.columns), cellHeight * (folder.position / layout.config.columns))
+                                    .size(cellWidth * folder.spanX, cellHeight * folder.spanY).padding(prefs.gap.dp),
+                                onPreviewApp = if (placing) null else onLaunch)
+                        }
+                    }
+                    if (resizingWidget != null) {
+                        WidgetResizeFrame(resizingWidget, layout, cellWidth, cellHeight, onPreview = { resizePreview = it },
+                            onCommit = onResizeWidget)
+                    }
                 }
             }
+        }
+        if (resizingWidget != null) {
+            WidgetResizeControls(resizePreview ?: resizingWidget, onDone = onResizeDone, onOptions = { onResizeOptions(resizingWidget) })
         }
     }
 }
@@ -171,7 +189,7 @@ fun WorkspaceDock(
             }
         }
     }
-    if (prefs.dockBackground) GlassSurface(GlassTarget.DOCK, Modifier.semantics { contentDescription = dockLabel }.registerPlatformSurface("dock:bottom"), content = dockContent)
+    if (prefs.dockBackground) GlassSurface(GlassTarget.DOCK, Modifier.semantics { contentDescription = dockLabel }.registerPlatformSurface("dock:bottom"), proportionalCorners = true, content = dockContent)
     else Box(Modifier.semantics { contentDescription = dockLabel }.registerPlatformSurface("dock:bottom")) { dockContent() }
 }
 
@@ -209,7 +227,7 @@ fun WorkspaceSideDock(
             }
         }
     }
-    if (prefs.dockBackground) GlassSurface(GlassTarget.DOCK, Modifier.semantics { contentDescription = dockLabel }, content = content)
+    if (prefs.dockBackground) GlassSurface(GlassTarget.DOCK, Modifier.semantics { contentDescription = dockLabel }, proportionalCorners = true, content = content)
     else Box(Modifier.semantics { contentDescription = dockLabel }) { content() }
 }
 
@@ -270,10 +288,12 @@ fun ItemTile(
                         val count = layout.children(item.id).mapNotNull { apps[it.appKey]?.component?.packageName }
                             .distinct().sumOf { counts[it] ?: 0 }
                         WithNotificationBadge(count, Modifier.size(iconSize).then(platform)) {
-                            GlassSurface(GlassTarget.FOLDERS, modifier = Modifier.size(iconSize),
-                                plainColor = MaterialTheme.colorScheme.secondaryContainer,
-                                compact = true) {
-                                Column(Modifier.fillMaxSize().padding(3.dp)) {
+                            GlassSurface(GlassTarget.FOLDERS, modifier = Modifier.size(iconSize), proportionalCorners = true,
+                                folderAppearance = prefs.folderAppearances[item.id]) {
+                                val glass = prefs.glass
+                                val corners = if (LocalGlassPolicy.current.enabled && GlassTarget.FOLDERS !in glass.disabledTargets) glass.corners else 26
+                                val inset = maxOf(3.dp, iconSize * (corners.coerceIn(0, 48) / 48f * .09f))
+                                Column(Modifier.fillMaxSize().padding(inset)) {
                                     repeat(columns) { row ->
                                         Row(Modifier.weight(1f)) {
                                             repeat(columns) { col ->
@@ -353,10 +373,13 @@ fun AppDrawer(
     onOpenFolder: (LayoutItem) -> Unit = {},
     recent: List<LauncherApp> = emptyList(), showIndex: Boolean = false,
     footer: (@Composable () -> Unit)? = null,
+    selectedFolder: Slot? = null,
+    topRowLabel: Int = R.string.drawer_recent,
 ) {
     val options = stringResource(R.string.item_options)
     val scope = rememberCoroutineScope()
     val prefs = LocalLauncherPreferences.current
+    val locale = LocalConfiguration.current.locales[0] ?: Locale.ROOT
     val outlined = drawerLabelsOutlined(prefs)
     val labelStyle = drawerLabelStyle(prefs, outlined)
     val singleWordSize = remember(prefs.labelSize) {
@@ -364,15 +387,11 @@ fun AppDrawer(
         else null
     }
     Row(modifier) {
-    BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
-        val labelWidth = (maxWidth / prefs.drawerColumns - 4.dp).coerceAtLeast(1.dp)
-        val maxLines = if (labelWidth < 60.dp) 3 else 2
-        val iconSize = minOf(prefs.iconSize.dp, labelWidth)
-        LazyVerticalGrid(columns = GridCells.Fixed(prefs.drawerColumns), state = gridState,
-            modifier = Modifier.fillMaxSize().testTag("appsGrid"), contentPadding = PaddingValues(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.weight(1f).fillMaxHeight()) {
             if (recent.isNotEmpty()) {
-                item(key = "recentRow", span = { GridItemSpan(maxLineSpan) }) {
+                Text(stringResource(topRowLabel), style = MaterialTheme.typography.labelMedium)
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val iconSize = minOf(prefs.iconSize.dp, (maxWidth / prefs.drawerColumns - 4.dp).coerceAtLeast(1.dp))
                     Row(Modifier.fillMaxWidth().testTag("recentRow")) {
                         repeat(prefs.drawerColumns) { index ->
                             val app = recent.getOrNull(index)
@@ -380,6 +399,7 @@ fun AppDrawer(
                                 if (app != null) Column(Modifier.fillMaxWidth()
                                     // Registered as a drag source like the main list, so recent apps can be dragged too.
                                     .sourceBounds(registry, "recent:${app.key}", ItemPayload(appKey = app.key, title = app.label))
+                                    .testTag("topRow:${app.key}")
                                     .clickable { onLaunch(app) }
                                     .semantics { onLongClick(options) { onMenu(ItemPayload(appKey = app.key, title = app.label)); true } }
                                     .padding(vertical = 6.dp, horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -391,61 +411,85 @@ fun AppDrawer(
                         }
                     }
                 }
-                item(key = "recentDivider", span = { GridItemSpan(maxLineSpan) }) {
-                    HorizontalDivider(Modifier.padding(vertical = 4.dp), color = Color.White.copy(alpha = .35f))
-                }
+                HorizontalDivider(Modifier.padding(vertical = 4.dp), color = Color.White.copy(alpha = .35f))
             }
-            if (layout != null) items(folders, key = { "folder:${it.id}" }) { folder ->
-                val payload = ItemPayload(folder.id, title = folder.title)
-                val children = layout.children(folder.id)
-                Column(Modifier.testTag("drawerFolder:${folder.id}")
-                    .combinedClickable(onLongClickLabel = options, onLongClick = { onMenu(payload) }) { onOpenFolder(folder) }
-                    .padding(vertical = 10.dp, horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.size(iconSize).clip(RoundedCornerShape(iconSize * .28f))
-                        .background(Color.Black.copy(alpha = .35f)).padding(iconSize * .1f)) {
-                        Column {
-                            repeat(2) { row ->
-                                Row(Modifier.weight(1f)) {
-                                    repeat(2) { col ->
-                                        val child = children.getOrNull(row * 2 + col)
-                                        Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                                            if (child != null) AppIcon(appsByKey[child.appKey], child.title, repository, revision,
-                                                iconSize * .36f, showBadge = false)
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val labelWidth = (maxWidth / prefs.drawerColumns - 4.dp).coerceAtLeast(1.dp)
+                val spacing = 8.dp
+                val bottomPadding = 16.dp
+                val lineHeight = with(LocalDensity.current) { labelStyle.lineHeight.toDp() }
+                val rowHeight = prefs.drawerRows.takeIf { it > 0 }?.let { rows ->
+                    ((maxHeight - bottomPadding - spacing * (rows - 1)) / rows).coerceAtLeast(lineHeight + 27.dp)
+                }
+                val maxLines = when {
+                    rowHeight != null && rowHeight < lineHeight * 2 + 40.dp -> 1
+                    rowHeight != null || labelWidth >= 60.dp -> 2
+                    else -> 3
+                }
+                val iconSize = minOf(prefs.iconSize.dp, labelWidth, rowHeight?.let { (it - lineHeight * maxLines - 11.dp).coerceAtLeast(16.dp) } ?: prefs.iconSize.dp)
+                val tileHeight = rowHeight?.let { Modifier.height(it) } ?: Modifier
+                val verticalPadding = if (rowHeight == null) 10.dp else 3.dp
+                LazyVerticalGrid(columns = GridCells.Fixed(prefs.drawerColumns), state = gridState,
+                    modifier = Modifier.fillMaxSize().testTag("appsGrid"), contentPadding = PaddingValues(bottom = bottomPadding),
+                    verticalArrangement = Arrangement.spacedBy(spacing)) {
+                    if (layout != null) items(folders, key = { "folder:${it.id}" }) { folder ->
+                        val payload = ItemPayload(folder.id, title = folder.title)
+                        val slot = Slot(DRAWER, folder.position)
+                        val highlight = if (selectedFolder == slot) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp)) else Modifier
+                        val children = remember(layout, folder.id, locale) {
+                            AppSearch.alphabetical(layout.children(folder.id), locale, LayoutItem::title, LayoutItem::id)
+                        }
+                        val appearance = prefs.folderAppearances[folder.id]
+                        val folderColor = appearance?.color?.let { Color(it) } ?: Color.Black
+                        val folderOpacity = appearance?.transparency?.let { 1f - it / 100f } ?: .35f
+                        Column(tileHeight.testTag("drawerFolder:${folder.id}").targetBounds(registry, slot).then(highlight)
+                            .combinedClickable(onLongClickLabel = options, onLongClick = { onMenu(payload) }) { onOpenFolder(folder) }
+                            .padding(vertical = verticalPadding, horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(Modifier.size(iconSize).clip(RoundedCornerShape(iconSize * .28f))
+                                .background(folderColor.copy(alpha = folderOpacity)).padding(iconSize * .1f)) {
+                                Column {
+                                    repeat(2) { row ->
+                                        Row(Modifier.weight(1f)) {
+                                            repeat(2) { col ->
+                                                val child = children.getOrNull(row * 2 + col)
+                                                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                                                    if (child != null) AppIcon(appsByKey[child.appKey], child.title, repository, revision,
+                                                        iconSize * .36f, showBadge = false)
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
+                            Spacer(Modifier.height(5.dp))
+                            DrawerAppLabel(folder.title, Modifier.fillMaxWidth(), labelStyle, outlined, maxLines, singleWordSize)
                         }
                     }
-                    Spacer(Modifier.height(5.dp))
-                    DrawerAppLabel(folder.title, Modifier.fillMaxWidth(), labelStyle, outlined, maxLines, singleWordSize)
+                    if (folders.isNotEmpty() && apps.isNotEmpty()) item(key = "drawerDivider", span = { GridItemSpan(maxLineSpan) }) {
+                        HorizontalDivider(Modifier.padding(vertical = 4.dp), color = Color.White.copy(alpha = .35f))
+                    }
+                    items(apps, key = { it.key }) { app ->
+                        val payload = ItemPayload(appKey = app.key, title = app.label)
+                        Column(tileHeight.sourceBounds(registry, "drawer:${app.key}", payload).testTag("app:${app.key}")
+                            .clickable { onLaunch(app) }.semantics { onLongClick(options) { onMenu(payload); true } }
+                            .padding(vertical = verticalPadding, horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            AppIcon(app, app.label, repository, revision, iconSize)
+                            Spacer(Modifier.height(5.dp))
+                            DrawerAppLabel(app.label, Modifier.fillMaxWidth().testTag("appLabel:${app.key}"),
+                                labelStyle, outlined, maxLines, singleWordSize)
+                        }
+                    }
+                    if (footer != null) item(key = "searchFooter", span = { GridItemSpan(maxLineSpan) }) { footer() }
                 }
             }
-            if (folders.isNotEmpty() && apps.isNotEmpty()) item(key = "drawerDivider", span = { GridItemSpan(maxLineSpan) }) {
-                HorizontalDivider(Modifier.padding(vertical = 4.dp), color = Color.White.copy(alpha = .35f))
-            }
-            items(apps, key = { it.key }) { app ->
-                val payload = ItemPayload(appKey = app.key, title = app.label)
-                Column(Modifier.sourceBounds(registry, "drawer:${app.key}", payload).testTag("app:${app.key}")
-                    .clickable { onLaunch(app) }.semantics { onLongClick(options) { onMenu(payload); true } }
-                    .padding(vertical = 10.dp, horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    AppIcon(app, app.label, repository, revision, iconSize)
-                    Spacer(Modifier.height(5.dp))
-                    DrawerAppLabel(app.label, Modifier.fillMaxWidth().testTag("appLabel:${app.key}"),
-                        labelStyle, outlined, maxLines, singleWordSize)
-                }
-            }
-            if (footer != null) item(key = "searchFooter", span = { GridItemSpan(maxLineSpan) }) { footer() }
         }
-    }
-    if (showIndex && apps.size > 12) {
-        // Items before the alphabetical list: recent row + divider, folders + divider.
-        val offset = (if (recent.isNotEmpty()) 2 else 0) + (if (layout != null) folders.size else 0) +
-            (if (folders.isNotEmpty() && apps.isNotEmpty()) 1 else 0)
-        DrawerLetterIndex(remember(apps) { com.prismglass.launcher.apps.DrawerIndex.positions(apps.map { it.label }) }) { position ->
-            scope.launch { gridState.scrollToItem(offset + position) }
+        if (showIndex && apps.size > 12) {
+            val offset = (if (layout != null) folders.size else 0) +
+                (if (folders.isNotEmpty() && apps.isNotEmpty()) 1 else 0)
+            DrawerLetterIndex(remember(apps) { com.prismglass.launcher.apps.DrawerIndex.positions(apps.map { it.label }) }) { position ->
+                scope.launch { gridState.scrollToItem(offset + position) }
+            }
         }
-    }
     }
 }
 
@@ -492,29 +536,91 @@ fun FolderOverlay(
     folder: LayoutItem, layout: LayoutState, apps: Map<String, LauncherApp>, repository: AppsRepository,
     revision: Long, registry: DragRegistry, onClose: () -> Unit, onLaunch: (LayoutItem) -> Unit,
     onMenu: (ItemPayload) -> Unit, onBounds: (androidx.compose.ui.geometry.Rect) -> Unit = {},
+    onAddApps: (() -> Unit)? = null,
 ) {
-    val columns = LocalLauncherPreferences.current.folderColumns
     val prefs = LocalLauncherPreferences.current
-    val rowHeight = maxOf(92.dp, 32.dp + (prefs.gap * 2 + 6).dp +
-        if(prefs.labels) workspaceLabelHeight(prefs) + 3.dp else 0.dp)
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .45f)).clickable(onClick = onClose))
-        GlassSurface(GlassTarget.FOLDERS, Modifier.fillMaxWidth(.92f).heightIn(max = 520.dp)
-            .padding(vertical = 24.dp).pointerInput(Unit) { detectTapGestures {} }) {
-            Column(Modifier.onGloballyPositioned { onBounds(it.boundsInRoot()) }.padding(20.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(folder.title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-                    TextButton(onClick = onClose) { Text(stringResource(R.string.close)) }
-                }
-                val children = layout.children(folder.id)
-                Text(stringResource(R.string.folder_count, children.size), style = MaterialTheme.typography.labelMedium)
-                if (children.isEmpty()) Text(stringResource(R.string.folder_empty), modifier = Modifier.padding(vertical = 24.dp))
-                else LazyVerticalGrid(columns = GridCells.Fixed(LocalLauncherPreferences.current.folderColumns), modifier = Modifier.weight(1f, fill = false).testTag("folderContents")) {
-                    val slots = (((children.maxOf { it.position } + 1 + columns - 1) / columns) * columns).coerceAtMost(64)
-                    items(slots, key = { it }) { index ->
-                        val slot = Slot(folderContainer(folder.id), index)
-                        WorkspaceCell(layout.at(slot.container, index), slot, layout, apps, repository, revision, registry,
-                            false, false, {}, onLaunch, onMenu, Modifier.height(rowHeight))
+    val locale = LocalConfiguration.current.locales[0] ?: Locale.ROOT
+    val alphabetized = folder.container == DRAWER
+    val container = folderContainer(folder.id)
+    val children = remember(layout, folder.id, locale, alphabetized) {
+        val items = layout.children(folder.id)
+        if (alphabetized) AppSearch.alphabetical(items, locale, LayoutItem::title, LayoutItem::id) else items
+    }
+    val usedSlots = if (alphabetized) children.size else (children.lastOrNull()?.position ?: -1) + 1
+    val largeDrawerFolder = alphabetized && usedSlots > 9
+    val closeLabel = stringResource(R.string.close)
+    val cardPadding = 14.dp
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .45f))
+            .clickable(onClick = onClose).clearAndSetSemantics {})
+        BoxWithConstraints(
+            Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = if (largeDrawerFolder) 12.dp else 24.dp, vertical = 16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            val availableWidth = minOf(maxWidth, if (largeDrawerFolder) 520.dp else 460.dp)
+            val columnsThatFit = ((availableWidth - cardPadding * 2) / 52.dp).toInt().coerceAtLeast(1)
+            val columns = minOf(prefs.folderColumns, columnsThatFit, ceil(sqrt(usedSlots.toDouble())).toInt().coerceAtLeast(1))
+            val cardWidth = if (largeDrawerFolder) availableWidth else
+                (80.dp * columns + cardPadding * 2).coerceIn(minOf(212.dp, availableWidth), availableWidth)
+            val cardHeight = if (largeDrawerFolder) maxHeight else minOf(maxHeight, 460.dp, maxOf(240.dp, cardWidth * 1.25f))
+            val cellWidth = (cardWidth - cardPadding * 2) / columns
+            val labelHeight = workspaceLabelHeight(prefs)
+            val preferredRow = maxOf(72.dp, workspaceCellMinimumHeight(prefs, cellWidth, labelHeight))
+            GlassSurface(
+                GlassTarget.FOLDERS,
+                Modifier.width(cardWidth).heightIn(max = cardHeight)
+                    .testTag("folderCard").semantics { paneTitle = folder.title }
+                    .onGloballyPositioned { onBounds(it.boundsInRoot()) }
+                    .pointerInput(Unit) { detectTapGestures {} },
+                folderAppearance = prefs.folderAppearances[folder.id],
+            ) {
+                Column(Modifier.padding(start = cardPadding, end = cardPadding, top = 6.dp, bottom = 10.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(folder.title, Modifier.weight(1f).padding(start = 6.dp),
+                            style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        IconButton(onClick = onClose, modifier = Modifier.testTag("folderClose")
+                            .semantics { contentDescription = closeLabel }) {
+                            val color = LocalContentColor.current
+                            Canvas(Modifier.size(20.dp)) {
+                                val inset = size.width * .26f
+                                val far = size.width - inset
+                                drawLine(color, Offset(inset, inset), Offset(far, far), 2.dp.toPx(), StrokeCap.Round)
+                                drawLine(color, Offset(inset, far), Offset(far, inset), 2.dp.toPx(), StrokeCap.Round)
+                            }
+                        }
+                    }
+                    if (children.isEmpty()) {
+                        Text(stringResource(if (alphabetized) R.string.drawer_folder_empty else R.string.folder_empty),
+                            Modifier.fillMaxWidth().padding(vertical = 14.dp, horizontal = 6.dp),
+                            style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+                    } else {
+                        val slots = if (alphabetized) usedSlots else
+                            (((usedSlots + columns - 1) / columns) * columns).coerceAtMost(LayoutEngine.MAX_DESKTOP_FOLDER_APPS)
+                        BoxWithConstraints(Modifier.weight(1f, fill = false).fillMaxWidth()) {
+                            val rowHeight = if (largeDrawerFolder) {
+                                val rows = (slots + columns - 1) / columns
+                                // Round down in pixels so the last row fits when all rows fit on this screen.
+                                val fitted = with(LocalDensity.current) { (maxHeight.roundToPx() / rows).toDp() }
+                                val compactPrefs = prefs.copy(iconSize = minOf(28, prefs.iconSize))
+                                val minimum = maxOf(56.dp, workspaceCellMinimumHeight(compactPrefs, cellWidth, labelHeight))
+                                fitted.coerceIn(minimum, preferredRow)
+                            } else preferredRow
+                            LazyVerticalGrid(GridCells.Fixed(columns), Modifier.fillMaxWidth().testTag("folderContents")) {
+                                items(slots, key = { index -> if (alphabetized) children[index].id else index }) { index ->
+                                    val item = if (alphabetized) children[index] else layout.at(container, index)
+                                    val slot = Slot(container, item?.position ?: index)
+                                    WorkspaceCell(item, slot, layout, apps, repository, revision, registry,
+                                        false, false, {}, onLaunch, onMenu, Modifier.height(rowHeight))
+                                }
+                            }
+                        }
+                    }
+                    if (onAddApps != null) {
+                        TextButton(onClick = onAddApps, enabled = !prefs.locked,
+                            modifier = Modifier.align(Alignment.CenterHorizontally).testTag("folderAddApps")) {
+                            Text(stringResource(R.string.folder_add_apps))
+                        }
                     }
                 }
             }

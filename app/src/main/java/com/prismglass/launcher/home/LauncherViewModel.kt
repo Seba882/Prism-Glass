@@ -5,6 +5,7 @@ import android.appwidget.AppWidgetHost
 import android.os.Bundle
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.asStateFlow
 import com.prismglass.launcher.backup.*
@@ -30,6 +31,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -38,12 +40,18 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import com.prismglass.launcher.workspace.*
 import com.prismglass.launcher.apps.AppsRepository
+import com.prismglass.launcher.apps.DrawerFolderCategory
 import com.prismglass.launcher.apps.LauncherApp
+import com.prismglass.launcher.apps.replacementAppKeys
 import com.prismglass.launcher.apps.recentAppsDataStore
 import com.prismglass.launcher.ai.AiException
 import com.prismglass.launcher.ai.FolderPlanner
 import com.prismglass.launcher.ai.FolderSuggestion
 import com.prismglass.launcher.ai.messageRes
+import com.prismglass.launcher.ha.HaAppLaunchEvent
+import com.prismglass.launcher.ha.HaConnection
+import com.prismglass.launcher.ha.HaSettings
+import com.prismglass.launcher.ha.readConnectedWifiSsid
 
 data class AppsState(val apps: List<LauncherApp> = emptyList(), val loading: Boolean = true, val failed: Boolean = false, val revision: Long = 0)
 
@@ -112,13 +120,59 @@ class LauncherViewModel(application: Application, private val savedStateHandle: 
             }
         }
     }
-    fun removeItem(id: String) {
+    private data class UndoStep(val id: Long, val before: LayoutState, val after: LayoutState)
+    private var lastEdit: UndoStep? = null
+    private var nextEditId = 0L
+    private val undoEvent = MutableStateFlow<Long?>(null)
+    val undoAvailable = undoEvent.asStateFlow()
+
+    // Keep snapshots only for operations whose Android widget bindings remain valid.
+    private suspend fun userEdit(undoable: Boolean = true, transform: (LayoutState) -> LayoutState) {
+        var step: UndoStep? = null
+        var changed = false
+        layoutRepository.edit { before ->
+            val after = transform(before)
+            if (before != after) {
+                changed = true
+                if (undoable && before.items.mapNotNull { it.widgetId }.toSet() == after.items.mapNotNull { it.widgetId }.toSet())
+                    step = UndoStep(++nextEditId, before, after)
+            }
+            after
+        }
+        if (changed) {
+            lastEdit = step
+            undoEvent.value = step?.id
+        }
+    }
+
+    fun dismissUndo(id: Long) {
+        if (lastEdit?.id == id) { lastEdit = null; undoEvent.value = null }
+    }
+
+    fun undo(id: Long) {
+        viewModelScope.launch { edits.withLock {
+            val step = lastEdit?.takeIf { it.id == id } ?: return@withLock
+            try {
+                backupRestorer.recover()
+                requireUnlocked()
+                layoutRepository.edit { current ->
+                    if (current.config == step.after.config && current.items.toSet() == step.after.items.toSet())
+                        step.before
+                    else throw LayoutRejected(LayoutRejected.Reason.INVALID)
+                }
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (error: Exception) { messages.send((error as? LayoutRejected)?.reason) }
+            finally { dismissUndo(id) }
+        } }
+    }
+
+    fun removeItem(id: String, undoable: Boolean = true) {
         viewModelScope.launch { edits.withLock {
             try {
                 backupRestorer.recover()
                 requireUnlocked()
                 var widgetId: Int? = null
-                layoutRepository.edit { state -> widgetId = state.items.find { it.id == id }?.widgetId; LayoutEngine.remove(state, id) }
+                userEdit(undoable) { state -> widgetId = state.items.find { it.id == id }?.widgetId; LayoutEngine.remove(state, id) }
                 widgetId?.let(::releaseWidgetId)
             } catch (cancel: CancellationException) { throw cancel }
             catch (error: Exception) { messages.send((error as? LayoutRejected)?.reason) }
@@ -203,15 +257,12 @@ class LauncherViewModel(application: Application, private val savedStateHandle: 
             }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WorkspaceState())
     private val refresh = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    val state = merge(repository.changes, refresh).map {
-        try {
-            val apps = edits.withLock {
-                repository.load().also { reconcileNewApps(it) }
-            }
-            AppsState(apps = apps, loading = false, revision = repository.iconRevision)
-        }
+    val state = merge(repository.changes, refresh).transform {
+        val apps = try { repository.load() }
         catch (cancel: CancellationException) { throw cancel }
-        catch (_: Exception) { AppsState(loading = false, failed = true) }
+        catch (_: Exception) { emit(AppsState(loading = false, failed = true)); return@transform }
+        edits.withLock { reconcileApps(apps) }
+        emit(AppsState(apps = apps, loading = false, revision = repository.iconRevision))
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppsState())
 
     fun setAutoAddNewApps(enabled: Boolean) {
@@ -231,24 +282,72 @@ class LauncherViewModel(application: Application, private val savedStateHandle: 
         }
     }
 
-    private suspend fun reconcileNewApps(apps: List<LauncherApp>) {
+    private suspend fun relinkUpdatedApps(apps: List<LauncherApp>, prefs: LauncherPreferences): LauncherPreferences {
+        val installed = apps.mapTo(HashSet()) { it.key }
+        val savedPreferences = prefs.savedAppKeys()
+        val savedLayout = layoutRepository.state.first()?.items.orEmpty().mapNotNullTo(HashSet()) { it.appKey }
+        val replacements = replacementAppKeys(savedLayout + savedPreferences, installed)
+        if (replacements.isEmpty()) return prefs
+
+        if (savedLayout.any { it in replacements }) {
+            layoutRepository.edit { LayoutEngine.relinkAppKeys(it, replacements) }
+            lastEdit = lastEdit?.let {
+                it.copy(before = LayoutEngine.relinkAppKeys(it.before, replacements),
+                    after = LayoutEngine.relinkAppKeys(it.after, replacements))
+            }
+        }
+        if (savedPreferences.none { it in replacements }) return prefs
+        return prefs.relinkAppKeys(replacements).also { updated -> preferencesRepository.update { updated } }
+    }
+
+    private suspend fun reconcileApps(apps: List<LauncherApp>) {
         try {
-            if (preferencesRepository.data.first().let { !it.autoAddNewApps && !it.aiFolders.enabled }) return
             backupRestorer.recover()
-            val prefs = preferencesRepository.data.first()
-            if (!prefs.autoAddNewApps && !prefs.aiFolders.enabled) return
-            val byPackage = apps.distinctBy { it.component.packageName }.associateBy { it.component.packageName }
-            val previous = preferencesRepository.knownAutoAddPackages()
-            if (byPackage.keys == previous) return
-            if (previous != null && !prefs.locked) {
-                val added = byPackage.values.filter { it.component.packageName !in previous && it.key !in prefs.hiddenApps }
-                // AI folders run outside the edits lock: the network call must not block the app list.
-                if (added.isNotEmpty() && prefs.aiFolders.enabled) viewModelScope.launch { sortIntoFolders(added, manual = false) }
-                else if (added.isNotEmpty()) layoutRepository.edit { start ->
-                    added.fold(start) { layout, app -> LayoutEngine.addNewApp(layout, app.key, app.label) }
+            val prefs = relinkUpdatedApps(apps, preferencesRepository.data.first())
+            if (prefs.autoAddNewApps || prefs.aiFolders.enabled) {
+                val byPackage = apps.distinctBy { it.component.packageName }.associateBy { it.component.packageName }
+                val previous = preferencesRepository.knownAutoAddPackages()
+                if (byPackage.keys != previous) {
+                    if (previous != null && !prefs.locked) {
+                        val added = byPackage.values.filter { it.component.packageName !in previous && it.key !in prefs.hiddenApps }
+                        if (added.isNotEmpty() && prefs.aiFolders.enabled && !prefs.automaticDrawerFolders) {
+                            // Keep network classification outside the edits lock.
+                            viewModelScope.launch { sortIntoFolders(added, manual = false) }
+                        } else if (added.isNotEmpty() && prefs.autoAddNewApps) {
+                            layoutRepository.edit { start -> added.fold(start) { layout, app ->
+                                LayoutEngine.addNewApp(layout, app.key, app.label)
+                            } }
+                        }
+                    }
+                    preferencesRepository.rememberAutoAddPackages(byPackage.keys.toSet())
                 }
             }
-            preferencesRepository.rememberAutoAddPackages(byPackage.keys.toSet())
+            if (prefs.automaticDrawerFolders && !prefs.locked) {
+                val classified = withContext(Dispatchers.Default) {
+                    apps.associateWith {
+                        DrawerFolderCategory.classify(it.label, it.component.packageName, it.category, it.isWork)
+                    }
+                }
+                val grouped = classified.entries.asSequence().filterNot { it.key.key in prefs.hiddenApps }
+                    .groupBy(keySelector = { it.value.title }, valueTransform = { (app, _) ->
+                        ItemPayload(appKey = app.key, title = app.label.ifBlank { app.component.packageName })
+                    })
+                layoutRepository.edit { state ->
+                    val filled = LayoutEngine.categorizeDrawerApps(state, DrawerFolderCategory.titles, grouped, DrawerFolderCategory.renamedTitles)
+                    val revision = filled.config.drawerCategoryRevision
+                    if (classified.isEmpty() || revision >= DrawerFolderCategory.RULE_REVISION) filled
+                    else {
+                        val corrections = buildMap {
+                            for ((app, category) in classified) {
+                                val former = DrawerFolderCategory.previousFolder(app.label, app.component.packageName,
+                                    app.category, app.isWork, revision, category) ?: continue
+                                put(app.key, former to category.title)
+                            }
+                        }
+                        LayoutEngine.correctDrawerCategories(filled, DrawerFolderCategory.RULE_REVISION, corrections)
+                    }
+                }
+            }
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
@@ -257,17 +356,35 @@ class LauncherViewModel(application: Application, private val savedStateHandle: 
     }
 
     private val recentRepository = com.prismglass.launcher.apps.RecentAppsRepository(application.recentAppsDataStore)
+    private val usageEdits = Mutex()
     val recentApps = recentRepository.data.catch { error -> if (error is CancellationException) throw error; emit(emptyList()) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-    /** Launches an app; remembers it for the optional "recent" row only when that row is enabled. */
-    fun launchApp(app: LauncherApp): Boolean = repository.launch(app).also { launched ->
-        if (launched && preferences.value.drawerRecentRow) viewModelScope.launch {
-            try { recentRepository.record(app.key) } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) {}
+    val appUsage = recentRepository.usage.catch { error -> if (error is CancellationException) throw error; emit(emptyMap()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+    fun launchApp(app: LauncherApp): Boolean {
+        if (!repository.launch(app)) return false
+        val prefs = preferences.value
+        if (prefs.drawerRecentRow) viewModelScope.launch {
+            try {
+                usageEdits.withLock { if (preferencesRepository.data.first().drawerRecentRow) recentRepository.record(app.key) }
+            } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) {}
         }
+        if (prefs.ha.enabled && app.key in prefs.haLaunchApps && hasHaToken.value) sendHaAppLaunchEvent(app)
+        return true
     }
-    fun setDrawerRecentRow(enabled: Boolean) {
-        updatePreferences { it.copy(drawerRecentRow = enabled) }
-        if (!enabled) viewModelScope.launch { try { recentRepository.clear() } catch (cancel: CancellationException) { throw cancel } catch (_: Exception) {} }
+    fun setDrawerTopRow(mode: DrawerTopRow?) {
+        viewModelScope.launch {
+            try {
+                usageEdits.withLock {
+                    edits.withLock {
+                        backupRestorer.recover()
+                        preferencesRepository.update { it.copy(drawerRecentRow = mode != null, drawerTopRow = mode ?: it.drawerTopRow) }
+                    }
+                    if (mode == null) recentRepository.clear()
+                }
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { notices.send(R.string.preferences_save_error) }
+        }
     }
 
     // ---- AI folders (step 3): only NEW or unplaced apps are ever put into folders ----
@@ -297,7 +414,8 @@ class LauncherViewModel(application: Application, private val savedStateHandle: 
         viewModelScope.launch {
             val prefs = preferencesRepository.data.first()
             val reply = try {
-                val text = assistantClient.reply(mutableChat.value, prefs.assistant, prefs.ha, prefs.aiFolders.endpoint, prefs.aiFolders.model)
+                val ssid = if (prefs.assistant.backend == com.prismglass.launcher.assistant.AssistantBackend.HOME_ASSISTANT) haSsid(prefs.ha) else null
+                val text = assistantClient.reply(mutableChat.value, prefs.assistant, prefs.ha, prefs.aiFolders.endpoint, prefs.aiFolders.model, ssid)
                 com.prismglass.launcher.assistant.ChatMessage(false, text.ifBlank { getApplication<Application>().getString(R.string.assistant_empty) })
             } catch (cancel: CancellationException) { throw cancel }
             catch (failure: AiException) {
@@ -313,6 +431,23 @@ class LauncherViewModel(application: Application, private val savedStateHandle: 
     private val mutableHaEntities = MutableStateFlow<List<com.prismglass.launcher.search.HaEntity>>(emptyList())
     val haEntities = mutableHaEntities.asStateFlow()
     private var haEntitiesAt = 0L
+    private suspend fun haSsid(settings: HaSettings): String? =
+        if (settings.connection == HaConnection.AUTO) withContext(Dispatchers.IO) { getApplication<Application>().readConnectedWifiSsid() }
+        else null
+
+    private fun sendHaAppLaunchEvent(app: LauncherApp) {
+        viewModelScope.launch {
+            try {
+                val prefs = preferencesRepository.data.first()
+                if (app.key !in prefs.haLaunchApps || !prefs.ha.enabled) return@launch
+                val url = HaAppLaunchEvent.url(prefs.ha, haSsid(prefs.ha)) ?: return@launch
+                val token = withContext(Dispatchers.IO) { secrets.get(com.prismglass.launcher.ai.SecretStore.HA_TOKEN) } ?: return@launch
+                HaAppLaunchEvent.send(url, token, app.component.packageName)
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { notices.send(R.string.ha_launch_event_failed) }
+        }
+    }
+
     fun refreshHaEntities(force: Boolean = false) {
         val now = System.currentTimeMillis()
         if (!force && now - haEntitiesAt < 60_000) return
@@ -321,7 +456,7 @@ class LauncherViewModel(application: Application, private val savedStateHandle: 
             val prefs = preferencesRepository.data.first()
             if (!prefs.searchHa) return@launch
             val token = withContext(Dispatchers.IO) { secrets.get(com.prismglass.launcher.ai.SecretStore.HA_TOKEN) } ?: return@launch
-            val url = com.prismglass.launcher.search.HaEntities.statesUrl(prefs.ha) ?: return@launch
+            val url = com.prismglass.launcher.search.HaEntities.statesUrl(prefs.ha, haSsid(prefs.ha)) ?: return@launch
             try {
                 val body = com.prismglass.launcher.ai.GeminiClassifier.request(url, mapOf("Authorization" to "Bearer $token"), null)
                 mutableHaEntities.value = withContext(Dispatchers.Default) { com.prismglass.launcher.search.HaEntities.parse(body) }
@@ -332,7 +467,7 @@ class LauncherViewModel(application: Application, private val savedStateHandle: 
         viewModelScope.launch {
             val prefs = preferencesRepository.data.first()
             val token = withContext(Dispatchers.IO) { secrets.get(com.prismglass.launcher.ai.SecretStore.HA_TOKEN) } ?: return@launch
-            val url = com.prismglass.launcher.search.HaEntities.serviceUrl(prefs.ha, entity) ?: return@launch
+            val url = com.prismglass.launcher.search.HaEntities.serviceUrl(prefs.ha, entity, haSsid(prefs.ha)) ?: return@launch
             try {
                 com.prismglass.launcher.ai.GeminiClassifier.request(url, mapOf("Authorization" to "Bearer $token"), com.prismglass.launcher.search.HaEntities.serviceBody(entity))
                 kotlinx.coroutines.delay(400); refreshHaEntities(force = true)
@@ -479,13 +614,59 @@ class LauncherViewModel(application: Application, private val savedStateHandle: 
     fun editLayout(transform: (LayoutState) -> LayoutState) {
         viewModelScope.launch {
             edits.withLock {
-                try { backupRestorer.recover(); requireUnlocked(); layoutRepository.edit(transform) }
+                try { backupRestorer.recover(); requireUnlocked(); userEdit(transform = transform) }
                 catch (cancel: CancellationException) { throw cancel }
                 catch (error: Exception) { messages.send((error as? LayoutRejected)?.reason) }
             }
         }
     }
-    fun place(payload: ItemPayload, slot: Slot, merge: Boolean = true) = editLayout { LayoutEngine.place(it, payload, slot, merge) }
+    fun place(payload: ItemPayload, slot: Slot, merge: Boolean = true) {
+        if (!payload.fromShelf) {
+            editLayout { LayoutEngine.place(it, payload, slot, merge) }
+            return
+        }
+        val key = requireNotNull(payload.appKey)
+        viewModelScope.launch { edits.withLock {
+            try {
+                backupRestorer.recover()
+                requireUnlocked()
+                if (key !in preferencesRepository.data.first().shelf) return@withLock
+                // Save the destination before removing the original shortcut.
+                withContext(NonCancellable) {
+                    userEdit(undoable = false) { layout ->
+                        if (layout.at(slot.container, slot.position)?.appKey == key) layout
+                        else LayoutEngine.place(layout, payload, slot, merge)
+                    }
+                    preferencesRepository.update { it.copy(shelf = it.shelf.copy(apps = it.shelf.apps - key)) }
+                }
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (error: Exception) { messages.send((error as? LayoutRejected)?.reason) }
+        } }
+    }
+
+    fun moveToShelf(payload: ItemPayload, anchor: String?, after: Boolean) {
+        val key = requireNotNull(payload.appKey)
+        viewModelScope.launch { edits.withLock {
+            try {
+                backupRestorer.recover()
+                requireUnlocked()
+                val prefs = preferencesRepository.data.first()
+                if (!prefs.shelf.enabled || payload.fromShelf && key !in prefs.shelf) return@withLock
+                if (key !in prefs.shelf) {
+                    val visible = state.value.apps.count { it.key in prefs.shelf && it.key !in prefs.hiddenApps }
+                    if (!prefs.shelf.canAccept(key) || visible >= prefs.shelf.capacity) throw LayoutRejected(LayoutRejected.Reason.FULL)
+                }
+                val itemId = payload.itemId
+                if (itemId != null && layoutRepository.state.first()?.items?.none { it.id == itemId && it.appKey == key } != false) return@withLock
+                val next = prefs.shelf.insert(key, anchor, after)
+                withContext(NonCancellable) {
+                    if (next != prefs.shelf) preferencesRepository.update { it.copy(shelf = next) }
+                    if (itemId != null) userEdit(undoable = false) { LayoutEngine.remove(it, itemId) }
+                }
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (error: Exception) { messages.send((error as? LayoutRejected)?.reason) }
+        } }
+    }
     fun add(payload: ItemPayload, container: String) = editLayout { LayoutEngine.place(it, payload, LayoutEngine.firstFree(it, container)) }
     private suspend fun cleanupRemovedPackage(packageName: String) {
         val absent = withContext(Dispatchers.IO) {

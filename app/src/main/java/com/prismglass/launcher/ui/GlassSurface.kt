@@ -2,11 +2,12 @@ package com.prismglass.launcher.ui
 
 import android.graphics.RenderEffect
 import android.graphics.Shader
+import android.view.WindowManager
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -14,7 +15,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.*
@@ -23,11 +23,14 @@ import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.prismglass.launcher.settings.*
+import java.util.function.Consumer
+import kotlin.math.roundToInt
 
 /** A display list, never a CPU bitmap or a screenshot of another app. */
 class GlassBackdrop(val layer: GraphicsLayer) {
@@ -53,10 +56,11 @@ fun GlassHost(content: @Composable () -> Unit) {
     val wallpaper = LocalLauncherPreferences.current.systemWallpaper
     val environment = rememberGlassEnvironment()
     val policy = resolveGlass(settings, environment)
+    val wallpaperColors = if (wallpaper) rememberSystemWallpaperColors() else null
     // Off, Lite and zero blur allocate no backdrop display lists.
     val scene = if (policy.blurDp > 0 && !wallpaper) rememberGraphicsLayer().let { layer -> remember(layer) { GlassBackdrop(layer) } } else null
     val workspace = if (policy.blurDp > 0) rememberGraphicsLayer().let { layer -> remember(layer) { GlassBackdrop(layer) } } else null
-    CompositionLocalProvider(LocalGlassEnvironment provides environment, LocalGlassPolicy provides policy,
+    CompositionLocalProvider(LocalGlassEnvironment provides environment, LocalGlassPolicy provides policy, LocalSystemWallpaperColors provides wallpaperColors,
         LocalSceneBackdrop provides scene, LocalWorkspaceBackdrop provides workspace, LocalGlassBackdrop provides scene) {
         Box(Modifier.fillMaxSize()) {
             if (!wallpaper) PurpleBackground(Modifier.matchParentSize().recordGlassBackdrop(scene))
@@ -70,18 +74,21 @@ private fun PurpleBackground(modifier: Modifier) {
     val policy = LocalGlassPolicy.current
     val colors = MaterialTheme.colorScheme
     val dark = colors.background.luminance() < .5f
-    val accent = LocalLauncherPreferences.current.accentColor
-    val isViolet = AccentPalette.opaque(accent) == AccentPalette.VIOLET
+    val prefs = LocalLauncherPreferences.current
+    val design = prefs.colorTheme
+    val accent = design?.fill ?: prefs.accentColor
+    val isViolet = design == null && AccentPalette.opaque(accent) == AccentPalette.VIOLET
     fun tone(upstream: Long, amount: Float, toward: Int) = if (isViolet) Color(upstream) else Color(AccentPalette.mix(accent, toward, amount))
-    val gradientStart = if (dark) tone(0xFF291746, .65f, 0xFF000000.toInt()) else tone(0xFFECE0FC, .82f, -1)
+    val gradientStart = if (design != null) colors.surfaceContainer else if (dark) tone(0xFF291746, .65f, 0xFF000000.toInt()) else tone(0xFFECE0FC, .82f, -1)
+    val gradientEnd = if (design != null) colors.surface else if (dark) Color(0xFF141E36) else Color(0xFFE1EBFF)
     val glow = tone(0xFF9563DB, .2f, -1)
-    val ribbonColor = tone(0xFFBFA2F4, .5f, -1)
+    val ribbonColor = design?.let { Color(it.highlight) } ?: tone(0xFFBFA2F4, .5f, -1)
     Canvas(modifier) {
         drawRect(colors.background)
         if (policy.enabled) {
             drawRect(Brush.linearGradient(listOf(
                 gradientStart,
-                colors.background, if (dark) Color(0xFF141E36) else Color(0xFFE1EBFF)),
+                colors.background, gradientEnd),
                 start = Offset.Zero, end = Offset(size.width, size.height)))
             if (policy.mode != GlassMode.LITE) {
                 drawCircle(Brush.radialGradient(listOf(glow.copy(alpha = if (dark) .30f else .20f), Color.Transparent),
@@ -107,49 +114,58 @@ fun GlassSurface(
     target: GlassTarget,
     modifier: Modifier = Modifier,
     backdrop: GlassBackdrop? = LocalGlassBackdrop.current,
-    plainColor: Color = MaterialTheme.colorScheme.surfaceContainer,
-    compact: Boolean = false,
+    proportionalCorners: Boolean = false,
+    folderAppearance: com.prismglass.launcher.settings.FolderAppearance? = null,
+    systemWallpaperBehind: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val settings = LocalLauncherPreferences.current.glass
     val policy = LocalGlassPolicy.current
     val active = policy.enabled && target !in settings.disabledTargets
-    val blur = if (active) policy.blurDp else 0f
+    val customOpacity = folderAppearance?.transparency?.let { 1f - it / 100f }
+    val blur = if (active) policy.blurDp * (customOpacity ?: 1f) else 0f
     val corner = if (active) settings.corners else 26
-    val shape = RoundedCornerShape((if (compact) minOf(corner, 16) else corner).dp)
+    // Folder tiles use the same fraction of their side at every size.
+    val shape = if (proportionalCorners) RoundedCornerShape(percent = corner.coerceIn(0, 48) / 2)
+        else RoundedCornerShape(corner.dp)
     var entered by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { entered = true }
     val progress by animateFloatAsState(if (entered) 1f else 0f, tween(if (active) policy.durationMillis else 0), label = "glassEntrance")
     val colors = MaterialTheme.colorScheme
     val dark = colors.background.luminance() < .5f
-    val accent = LocalLauncherPreferences.current.accentColor
-    val tint = Color(com.prismglass.launcher.settings.AccentPalette.glassTint(accent, dark, compact))
+    val prefs = LocalLauncherPreferences.current
+    val tint = Color(prefs.colorTheme?.glassTint(dark) ?: AccentPalette.glassTint(prefs.accentColor, dark, compact = false))
+    val reflectionTint = prefs.colorTheme?.let { Color(it.highlight) } ?: Color(0xFFBF91FF)
     val glassTint = if (target == GlassTarget.SEARCH) lerp(tint, colors.onSurface, .09f) else tint
     val density = LocalDensity.current
     val radius = with(density) { blur.dp.toPx() }
+    val systemBlur = systemWallpaperBehind && backdrop == null && radius > 0f
+    val needsWallpaperWash = systemBlur && !applySystemWallpaperBlur(radius.roundToInt().coerceAtLeast(1))
     val hasBackdrop = backdrop != null
     val effect = remember(radius, hasBackdrop) { if (radius > 0 && hasBackdrop) RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP).asComposeRenderEffect() else null }
     var position by remember { mutableStateOf(Offset.Unspecified) }
     val opacity = 1f - settings.transparency.coerceIn(0, 100) / 100f
     // Keep editable text legible even over the brightest and darkest wallpaper.
-    val tintAlpha = when {
+    val tintAlpha = customOpacity ?: when {
         !active -> 1f
         target == GlassTarget.SEARCH -> .82f + .18f * opacity
         else -> opacity
     }
-    val flatSurface = when (target) {
-        GlassTarget.FOLDERS, GlassTarget.DRAWER, GlassTarget.SEARCH -> true
-        else -> false
-    }
-    val reflection = policy.reflection * if (compact) tintAlpha else 1f
+    val color = folderAppearance?.color?.let { Color(it) } ?: if (active) glassTint else colors.surfaceContainer
+    val reflection = policy.reflection * (customOpacity ?: 1f)
     Box(modifier.semantics { this[GlassActiveKey] = active; this[GlassBlurKey] = blur; this[GlassModeKey] = policy.mode.name; this[GlassTargetKey] = target.name }
-        .then(if (active && !compact && policy.durationMillis > 0) Modifier.graphicsLayer {
+        .then(if (active && policy.durationMillis > 0) Modifier.graphicsLayer {
             alpha = progress; scaleX = .985f + .015f * progress; scaleY = scaleX
         } else Modifier)
-        .then(if (active && !compact && !flatSurface && policy.mode != GlassMode.LITE) Modifier.shadow(10.dp, shape, clip = false,
-            ambientColor = Color(0xFF442073), spotColor = Color(0xFF442073)) else Modifier)
         .clip(shape).then(if (effect != null) Modifier.onGloballyPositioned { position = it.localToScreen(Offset.Zero) } else Modifier)) {
-        if (effect != null && backdrop != null) {
+        if (needsWallpaperWash) {
+            val palette = LocalSystemWallpaperColors.current
+            val primary = palette?.primaryColor?.toArgb()?.let { Color(it) } ?: colors.background
+            val secondary = palette?.secondaryColor?.toArgb()?.let { Color(it) } ?: primary
+            val tertiary = palette?.tertiaryColor?.toArgb()?.let { Color(it) } ?: secondary
+            Box(Modifier.matchParentSize().testTag("drawerWallpaperWash").background(
+                brush = Brush.linearGradient(listOf(primary, secondary, tertiary)), alpha = settings.blur / 100f))
+        } else if (effect != null && backdrop != null) {
             Box(Modifier.matchParentSize().graphicsLayer { renderEffect = effect; compositingStrategy = CompositingStrategy.Offscreen }
                 .drawWithContent {
                     if (position.isSpecified && backdrop.position.isSpecified) {
@@ -158,17 +174,41 @@ fun GlassSurface(
                     }
                 })
         }
-        Box(Modifier.matchParentSize().background((if (active) glassTint else plainColor).copy(alpha = tintAlpha)))
+        Box(Modifier.matchParentSize().background(color.copy(alpha = tintAlpha)))
         if (active && reflection > 0) {
             Box(Modifier.matchParentSize().background(Brush.linearGradient(listOf(
-                Color.White.copy(alpha = .26f * reflection), Color(0xFFBF91FF).copy(alpha = .08f * reflection),
-                Color.Transparent, Color.White.copy(alpha = .08f * reflection))))
-                .then(if (compact || flatSurface) Modifier else Modifier.border(1.dp, Brush.linearGradient(listOf(
-                    Color.White.copy(alpha = .48f * reflection), colors.primary.copy(alpha = .12f),
-                    Color.White.copy(alpha = .12f * reflection))), shape)))
+                Color.White.copy(alpha = .26f * reflection), reflectionTint.copy(alpha = .08f * reflection),
+                Color.Transparent, Color.White.copy(alpha = .08f * reflection)))))
+        }
+        if (target == GlassTarget.SETTINGS || target == GlassTarget.MENUS || target == GlassTarget.PANELS) {
+            com.prismglass.launcher.pet.DialogParticles(Modifier.matchParentSize(), if (effect != null) 1f else tintAlpha)
         }
         CompositionLocalProvider(LocalContentColor provides colors.onSurface) { content() }
     }
+}
+
+/** The system wallpaper is a separate surface. Android's compositor can blur it without reading its bitmap. */
+@Composable
+private fun applySystemWallpaperBlur(radius: Int): Boolean {
+    val activity = LocalActivity.current ?: return false
+    val manager = activity.windowManager
+    val window = activity.window
+    var supported by remember(manager) { mutableStateOf(manager.isCrossWindowBlurEnabled) }
+    DisposableEffect(manager) {
+        val listener = Consumer<Boolean> { supported = it }
+        manager.addCrossWindowBlurEnabledListener(listener)
+        onDispose { manager.removeCrossWindowBlurEnabledListener(listener) }
+    }
+    if (supported) DisposableEffect(window, radius) {
+        val flag = WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+        val oldFlag = window.attributes.flags and flag
+        val oldRadius = window.attributes.blurBehindRadius
+        window.attributes = window.attributes.apply { flags = flags or flag; blurBehindRadius = radius }
+        onDispose {
+            window.attributes = window.attributes.apply { flags = (flags and flag.inv()) or oldFlag; blurBehindRadius = oldRadius }
+        }
+    }
+    return supported
 }
 
 @Composable

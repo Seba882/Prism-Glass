@@ -9,6 +9,9 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -151,14 +154,26 @@ class WidgetHostUiTest {
         val widget = addConfiguredWidget()
         tapNative("Zwiększ licznik")
         waitNativeText("Widget działa: 1")
-        val before = compose.activity.widgets.manager.getAppWidgetOptions(widget.widgetId!!).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
-        compose.onNodeWithTag("widget:${widget.id}").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnLongClick) { it() }
-        compose.onNodeWithTag("resizeWidget").performClick()
-        compose.onNodeWithTag("widgetWidth-plus").performClick()
-        compose.onNodeWithTag("widgetHeight-plus").performClick()
-        compose.onNodeWithTag("saveWidgetSize").performClick()
+        val manager = compose.activity.widgets.manager
+        val before = manager.getAppWidgetOptions(widget.widgetId!!)
+        val launcher = compose.onNodeWithTag("launcherRoot")
+        val widgetCenter = compose.onNodeWithTag("widget:${widget.id}").fetchSemanticsNode().boundsInRoot.center
+        launcher.performTouchInput { longClick(widgetCenter) }
+        val frame = compose.onNodeWithTag("widgetResizeFrame")
+        val width = frame.fetchSemanticsNode().boundsInRoot.width / widget.spanX
+        val height = frame.fetchSemanticsNode().boundsInRoot.height / widget.spanY
+        val right = compose.onNodeWithTag("resizeHandle:RIGHT").fetchSemanticsNode().boundsInRoot.center
+        launcher.performTouchInput { swipe(right, right + Offset(width, 0f), 400) }
+        waitLayout { it.items.single().spanX == 3 }
+        val bottom = compose.onNodeWithTag("resizeHandle:BOTTOM").fetchSemanticsNode().boundsInRoot.center
+        launcher.performTouchInput { swipe(bottom, bottom + Offset(0f, height), 400) }
+        compose.onNodeWithTag("widgetResizeDone").performClick()
         waitLayout { it.items.single().spanX == 3 && it.items.single().spanY == 3 }
-        compose.waitUntil(10_000) { compose.activity.widgets.manager.getAppWidgetOptions(widget.widgetId).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH) > before }
+        compose.waitUntil(10_000) {
+            val after = manager.getAppWidgetOptions(widget.widgetId)
+            after.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH) > before.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH) &&
+                after.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT) > before.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
+        }
         compose.addWorkspacePage()
         waitLayout { it.config.pages == 2 }
         compose.onNodeWithTag("page:0").performClick()
@@ -177,6 +192,41 @@ class WidgetHostUiTest {
         compose.waitUntil(10_000) { widget.widgetId !in compose.activity.widgets.host.appWidgetIds }
     }
 
+    @Test fun bothVerticalHandlesResizeFullHeightWidgetOnScrollableDesktop() {
+        val widget = addConfiguredWidget()
+        val config = model.workspace.value.layout!!.config.copy(rows = 8)
+        runBlocking {
+            model.preferencesRepository.update { it.copy(iconSize = 72, labelSize = 18, gap = 6) }
+            model.layoutRepository.edit { LayoutState(config, listOf(widget.copy(spanX = config.columns, spanY = config.rows))) }
+        }
+        waitLayout { it.items.single().spanY == 8 }
+        val root = compose.onNodeWithTag("launcherRoot")
+        compose.onNodeWithTag("widget:${widget.id}")
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnLongClick) { it() }
+        compose.onNodeWithTag("resizeWidget").performClick()
+        val first = compose.onNodeWithTag("slot:page:0:0").fetchSemanticsNode().boundsInRoot
+        val second = compose.onNodeWithTag("slot:page:0:${config.columns}").fetchSemanticsNode().boundsInRoot
+        val oneRow = Offset(0f, second.top - first.top)
+        val top = compose.onNodeWithTag("resizeHandle:TOP").fetchSemanticsNode().boundsInRoot.center
+        root.performTouchInput { swipe(top, top + oneRow, 400) }
+        waitLayout { it.items.single().position == config.columns && it.items.single().spanY == 7 }
+        val bottomTag = "resizeHandle:BOTTOM"
+        val grid = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and
+            hasAnyDescendant(hasTestTag(bottomTag)))
+        val scrollRange = grid.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        assertTrue("Fixture must exercise a vertically scrollable desktop", scrollRange.maxValue() > 0f)
+        // An offset edge may extend a fraction of a pixel beyond the clipped viewport. Asking
+        // performScrollTo to make every pixel visible can loop even at the end of the scroll range.
+        grid.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, scrollRange.maxValue()) }
+        compose.waitForIdle()
+        val bottom = compose.onNodeWithTag(bottomTag).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.center
+        root.performTouchInput { swipe(bottom, bottom - oneRow, 400) }
+        waitLayout { it.items.single().position == config.columns && it.items.single().spanY == 6 }
+        compose.onNodeWithTag("widgetResizeDone").assertIsDisplayed().performClick()
+        compose.activityRule.scenario.recreate()
+        waitLayout { it.items.single().let { item -> item.widgetId == widget.widgetId && item.spanY == 6 } }
+    }
+
     @Test fun cancellingNativeBindConsentReleasesAllocatedId() {
         shell("appwidget revokebind --package com.prismglass.launcher --user $currentUser")
         val info = provider()
@@ -191,7 +241,7 @@ class WidgetHostUiTest {
         assertFalse(id in compose.activity.widgets.host.appWidgetIds)
     }
 
-    @Test fun pinchingNativeWidgetLeavesDesktopOptionsClosed() {
+    @Test fun pinchingNativeWidgetOpensDesktopOptionsWithoutClickingWidget() {
         val widget = addConfiguredWidget()
         val area = compose.onNodeWithTag("widget:${widget.id}").fetchSemanticsNode().boundsInRoot
         compose.onNodeWithTag("launcherRoot").performTouchInput {
@@ -204,9 +254,10 @@ class WidgetHostUiTest {
             }
             up(0); up(1)
         }
-        compose.onNodeWithTag("desktopSettings").assertDoesNotExist()
+        compose.onNodeWithTag("desktopSettings").assertIsDisplayed()
         compose.onNodeWithTag("appSearch").assertDoesNotExist()
-        waitNativeText("Zwiększ licznik")
+        compose.onNodeWithText("Zamknij").performClick()
+        waitNativeText("Widget działa: 0")
         assertEquals(widget.widgetId, model.workspace.value.layout!!.items.single().widgetId)
     }
 
@@ -214,6 +265,7 @@ class WidgetHostUiTest {
         val widget = addConfiguredWidget()
         compose.onNodeWithTag("widgetMenu:${widget.id}").assertDoesNotExist()
         tapNative("Zwiększ licznik", android.view.ViewConfiguration.getLongPressTimeout().toLong() + 250)
+        compose.onNodeWithTag("widgetResizeOptions").performClick()
         compose.onNodeWithTag("resizeWidget").assertIsDisplayed()
         compose.onNodeWithText("Zamknij").performClick()
         waitNativeText("Widget działa: 0")

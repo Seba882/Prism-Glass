@@ -16,6 +16,7 @@ data class LayoutConfig(
     val rows: Int = 5,
     val pages: Int = 1,
     val dockSlots: Int = 5,
+    @androidx.room.ColumnInfo(defaultValue = "0") val drawerCategoryRevision: Int = 0,
 ) {
     val capacity: Int get() = columns * rows
 }
@@ -63,7 +64,7 @@ fun occupiedCells(item: LayoutItem, config: LayoutConfig): Set<Int> {
     }.toSet()
 }
 
-data class ItemPayload(val itemId: String? = null, val appKey: String? = null, val title: String)
+data class ItemPayload(val itemId: String? = null, val appKey: String? = null, val title: String, val fromShelf: Boolean = false)
 data class Slot(val container: String, val position: Int)
 class LayoutRejected(val reason: Reason) : IllegalArgumentException(reason.name) {
     enum class Reason { FULL, INVALID, PAGE_NOT_EMPTY, LIMIT, LOCKED }

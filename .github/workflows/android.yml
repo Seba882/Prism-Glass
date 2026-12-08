@@ -30,14 +30,19 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           # The legacy "tools" package (the action's default) no longer exists in the SDK repository.
-          packages: platform-tools
+          packages: platform-tools ndk;28.2.13676358 cmake;3.22.1
       - uses: gradle/actions/setup-gradle@v4
       - name: Unit tests, lint and debug build
-        run: ./gradlew :app:testFdroidDebugUnitTest :app:testStandardDebugUnitTest :app:lintFdroidDebug :app:assembleFdroidDebug
+        run: ./gradlew :app:testFdroidDebugUnitTest :app:testStandardDebugUnitTest :app:lintFdroidDebug :app:assembleFdroidDebug :app:assembleStandardDebug
       - uses: actions/upload-artifact@v4
         with:
           name: prism-glass-fdroid-debug
           path: app/build/outputs/apk/fdroid/debug/*.apk
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prism-glass-standard-debug
+          path: app/build/outputs/apk/standard/debug/*.apk
           retention-days: 14
       - uses: actions/upload-artifact@v4
         if: failure()
@@ -63,7 +68,7 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           # The legacy "tools" package (the action's default) no longer exists in the SDK repository.
-          packages: platform-tools
+          packages: platform-tools ndk;28.2.13676358 cmake;3.22.1
       - uses: gradle/actions/setup-gradle@v4
       - name: Restore signing key
         env:

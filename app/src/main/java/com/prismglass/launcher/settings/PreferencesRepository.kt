@@ -13,6 +13,7 @@ val Context.launcherDataStore by preferencesDataStore(name = "launcher_preferenc
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 enum class LabelColor { AUTO, WHITE, BLACK, VIOLET }
 enum class BadgeStyle { DOT, NUMBER }
+enum class DrawerTopRow { RECENT, FREQUENT }
 enum class DesktopGesture { SWIPE_UP, SWIPE_DOWN, DOUBLE_TAP, LONG_PRESS, TWO_FINGER_UP }
 enum class GestureAction { NONE, APPS, SEARCH, SETTINGS, WIDGETS, APP, SHORTCUT, WALLPAPER, LOCK, ASSISTANT }
 data class GestureBinding(val action: GestureAction = GestureAction.NONE, val appKey: String = "", val shortcutId: String = "")
@@ -21,7 +22,8 @@ data class LauncherPreferences(
     val labelColor: LabelColor = LabelColor.AUTO, val margin: Int = 16, val gap: Int = 3,
     val locked: Boolean = false, val theme: ThemeMode = ThemeMode.SYSTEM,
     val dockVisible: Boolean = true, val dockBackground: Boolean = false, val dockHeight: Int = 92,
-    val drawerColumns: Int = 4, val folderColumns: Int = 4,
+    val drawerColumns: Int = 4, val drawerRows: Int = 0, val folderColumns: Int = 4,
+    val folderAppearances: Map<String, FolderAppearance> = emptyMap(),
     val reverseApps: Boolean = false, val hiddenApps: Set<String> = emptySet(),
     val gestures: Map<DesktopGesture, GestureBinding> = defaultGestures(),
     val glass: GlassSettings = GlassSettings(),
@@ -33,13 +35,17 @@ data class LauncherPreferences(
     val iconPack: String = "", val iconOverrides: Set<String> = emptySet(),
     val badgesEnabled: Boolean = true, val badgeStyle: BadgeStyle = BadgeStyle.NUMBER,
     val drawerCategories: Map<String, Set<String>> = emptyMap(),
+    val automaticDrawerFolders: Boolean = false,
     val autoAddNewApps: Boolean = false,
     val petGameEnabled: Boolean = false,
     val accentColor: Int = AccentPalette.DEFAULT,
+    val colorTheme: ColorTheme? = null,
     val shelf: ShelfSettings = ShelfSettings(),
     val aiFolders: AiFolderSettings = AiFolderSettings(),
-    val drawerRecentRow: Boolean = false,
+    val drawerRecentRow: Boolean = true,
+    val drawerTopRow: DrawerTopRow = DrawerTopRow.RECENT,
     val searchContacts: Boolean = false, val searchHa: Boolean = false,
+    val haLaunchApps: Set<String> = emptySet(),
     val workMode: WorkModeSettings = WorkModeSettings(),
     val assistant: com.prismglass.launcher.assistant.AssistantSettings = com.prismglass.launcher.assistant.AssistantSettings(),
 )
@@ -98,7 +104,9 @@ class PreferencesRepository(private val store: DataStore<Preferences>) {
             autoAddNewApps = p[bool("auto_add_new_apps")] ?: false,
             petGameEnabled = p[bool("pet_game_enabled")] ?: false,
             accentColor = AccentPalette.opaque(p[int("accent_color")] ?: AccentPalette.DEFAULT),
-            drawerRecentRow = p[bool("drawer_recent_row")] ?: false,
+            colorTheme = p[str("color_theme")]?.let { name -> ColorTheme.entries.find { it.name == name } },
+            drawerRecentRow = p[bool("drawer_recent_row")] ?: true,
+            drawerTopRow = enum(p[str("drawer_top_row")], DrawerTopRow.RECENT),
             searchContacts = p[bool("search_contacts")] ?: false,
             searchHa = p[bool("search_ha")] ?: false,
             assistant = com.prismglass.launcher.assistant.AssistantSettings(
@@ -116,7 +124,8 @@ class PreferencesRepository(private val store: DataStore<Preferences>) {
                 rows = (p[int("shelf_rows")] ?: 2).coerceIn(ShelfSettings.ROWS),
                 columns = (p[int("shelf_columns")] ?: 5).coerceIn(ShelfSettings.COLUMNS),
                 apps = ShelfSettings.decode(p[stringSetPreferencesKey("shelf_apps")] ?: emptySet()),
-                iconSize = (p[int("shelf_icon_size")] ?: 40).coerceIn(ShelfSettings.ICON_SIZES)),
+                iconSize = (p[int("shelf_icon_size")] ?: 40).coerceIn(ShelfSettings.ICON_SIZES),
+                darkBackground = p[bool("shelf_dark_background")] ?: false),
             aiFolders = AiFolderSettings(
                 enabled = p[bool("ai_folders_enabled")] ?: false,
                 offlineOnly = p[bool("ai_offline_only")] ?: false,
@@ -127,8 +136,7 @@ class PreferencesRepository(private val store: DataStore<Preferences>) {
             badgeStyle = enum(p[str("badge_style")], BadgeStyle.NUMBER),
             iconPack = p[str("icon_pack")]?.takeIf { it.isEmpty() || validPackage(it) } ?: "",
             iconOverrides = decodeIconChoices(p[stringSetPreferencesKey("icon_overrides")] ?: emptySet()).map { (key, choice) -> encodeIconChoice(key, choice) }.toSet(),
-            discover = DiscoverSettings(p[bool("discover_enabled")] ?: DiscoverSettings().enabled,
-                enum(p[str("discover_provider")], DiscoverProvider.DIRECT)),
+            discover = DiscoverSettings(p[bool("discover_enabled")] ?: true, enum(p[str("discover_provider")], DiscoverProvider.DIRECT)),
             systemWallpaper = p[bool("system_wallpaper")] ?: true,
             autoRotate = p[bool("auto_rotate")] ?: false,
             desktopRevision = p[int("desktop_revision")] ?: 0,
@@ -136,7 +144,10 @@ class PreferencesRepository(private val store: DataStore<Preferences>) {
                 localUrl = p[str("ha_local")] ?: HaSettings().localUrl,
                 remoteUrl = p[str("ha_remote")] ?: "",
                 dashboardPath = p[str("ha_path")] ?: HaSettings().dashboardPath,
-                connection = enum(p[str("ha_connection")], HaConnection.LOCAL)),
+                connection = enum(p[str("ha_connection")], HaConnection.LOCAL),
+                homeWifiNetworks = p[stringSetPreferencesKey("ha_home_wifi_networks")]
+                    ?: setOfNotNull(p[str("ha_home_wifi")]?.takeIf(String::isNotBlank))),
+            haLaunchApps = p[stringSetPreferencesKey("ha_launch_apps")].orEmpty(),
             glass = GlassSettings(
                 enabled = p[bool("glass_enabled")] ?: true,
                 mode = enum(p[str("glass_mode")], GlassMode.CLASSIC),
@@ -157,10 +168,13 @@ class PreferencesRepository(private val store: DataStore<Preferences>) {
             dockVisible = p[bool("dock_visible")] ?: true, dockBackground = p[bool("dock_background")] ?: false,
             dockHeight = (p[int("dock_height")] ?: 92).coerceIn(72, 140),
             drawerColumns = (p[int("drawer_columns")] ?: 4).coerceIn(3, 8),
+            drawerRows = p[int("drawer_rows")]?.takeUnless { it == 0 }?.coerceIn(3, 8) ?: 0,
             folderColumns = (p[int("folder_columns")] ?: 4).coerceIn(3, 6),
+            folderAppearances = FolderAppearance.decode(p[stringSetPreferencesKey("folder_appearances")].orEmpty()),
             reverseApps = p[bool("reverse_apps")] ?: false,
             hiddenApps = p[stringSetPreferencesKey("hidden_apps")] ?: emptySet(),
             drawerCategories = decodeDrawerCategories(p[stringSetPreferencesKey("drawer_categories")] ?: emptySet()),
+            automaticDrawerFolders = p[bool("automatic_drawer_folders")] ?: false,
             gestures = DesktopGesture.entries.associateWith { gesture ->
                 val prefix = "gesture_${gesture.name}_"
                 val fallback = defaultGestures().getValue(gesture)
@@ -171,7 +185,10 @@ class PreferencesRepository(private val store: DataStore<Preferences>) {
             p[bool("auto_add_new_apps")] = v.autoAddNewApps
             p[bool("pet_game_enabled")] = v.petGameEnabled
             p[int("accent_color")] = AccentPalette.opaque(v.accentColor)
+            p[str("color_theme")] = v.colorTheme?.name ?: "PRISM"
             p[bool("drawer_recent_row")] = v.drawerRecentRow
+            p[str("drawer_top_row")] = v.drawerTopRow.name
+            p[bool("automatic_drawer_folders")] = v.automaticDrawerFolders
             p[bool("search_contacts")] = v.searchContacts
             p[bool("search_ha")] = v.searchHa
             p[str("assistant_backend")] = v.assistant.backend.name
@@ -187,6 +204,7 @@ class PreferencesRepository(private val store: DataStore<Preferences>) {
             p[int("shelf_columns")] = v.shelf.columns.coerceIn(ShelfSettings.COLUMNS)
             p[stringSetPreferencesKey("shelf_apps")] = ShelfSettings.encode(v.shelf.apps)
             p[int("shelf_icon_size")] = v.shelf.iconSize.coerceIn(ShelfSettings.ICON_SIZES)
+            p[bool("shelf_dark_background")] = v.shelf.darkBackground
             p[bool("ai_folders_enabled")] = v.aiFolders.enabled
             p[bool("ai_offline_only")] = v.aiFolders.offlineOnly
             p[str("ai_endpoint")] = v.aiFolders.endpoint.take(256).ifBlank { AiFolderSettings().endpoint }
@@ -204,6 +222,9 @@ class PreferencesRepository(private val store: DataStore<Preferences>) {
             p[bool("ha_enabled")] = v.ha.enabled; p[str("ha_local")] = v.ha.localUrl
             p[str("ha_remote")] = v.ha.remoteUrl; p[str("ha_path")] = v.ha.dashboardPath
             p[str("ha_connection")] = v.ha.connection.name
+            p[stringSetPreferencesKey("ha_home_wifi_networks")] = v.ha.homeWifiNetworks
+            p[stringSetPreferencesKey("ha_launch_apps")] = v.haLaunchApps
+            p.remove(str("ha_home_wifi"))
             val g = v.glass
             p[bool("glass_enabled")] = g.enabled; p[str("glass_mode")] = g.mode.name
             p[bool("glass_automatic")] = g.automatic
@@ -220,6 +241,8 @@ class PreferencesRepository(private val store: DataStore<Preferences>) {
             p[bool("dock_visible")] = v.dockVisible; p[bool("dock_background")] = v.dockBackground
             p[int("dock_height")] = v.dockHeight.coerceIn(72, 140)
             p[int("drawer_columns")] = v.drawerColumns.coerceIn(3, 8); p[int("folder_columns")] = v.folderColumns.coerceIn(3, 6)
+            p[int("drawer_rows")] = if (v.drawerRows == 0) 0 else v.drawerRows.coerceIn(3, 8)
+            p[stringSetPreferencesKey("folder_appearances")] = FolderAppearance.encode(v.folderAppearances)
             p[bool("reverse_apps")] = v.reverseApps; p[stringSetPreferencesKey("hidden_apps")] = v.hiddenApps
             p[stringSetPreferencesKey("drawer_categories")] = encodeDrawerCategories(v.drawerCategories)
             for ((gesture, binding) in v.gestures) {

@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.prismglass.launcher.settings.ShelfSettings
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.text.Normalizer
@@ -24,7 +25,7 @@ object DrawerIndex {
         labels.mapIndexed { index, label -> letter(label) to index }.distinctBy { it.first }
 }
 
-/** Recently launched apps for the optional row at the top of the drawer. Device-local, never in backups. */
+/** Launch history for the optional top row. Stored locally on the device. */
 val Context.recentAppsDataStore by preferencesDataStore(name = "recent_apps")
 
 object RecentApps {
@@ -34,12 +35,22 @@ object RecentApps {
 
 class RecentAppsRepository(private val store: DataStore<Preferences>) {
     private val key = stringSetPreferencesKey("recent")
-    val data: Flow<List<String>> = store.data.map { com.prismglass.launcher.settings.ShelfSettings.decode(it[key] ?: emptySet()) }
-    suspend fun record(appKey: String) {
+    private val usageKey = stringSetPreferencesKey("launches")
+    val data: Flow<List<String>> = store.data.map { ShelfSettings.decode(it[key].orEmpty()) }
+    val usage: Flow<Map<String, AppUsage>> = store.data.map { FrequentApps.decode(it[usageKey].orEmpty()) }
+    suspend fun record(appKey: String, now: Long = System.currentTimeMillis()) {
         store.edit { prefs ->
-            val current = com.prismglass.launcher.settings.ShelfSettings.decode(prefs[key] ?: emptySet())
-            prefs[key] = com.prismglass.launcher.settings.ShelfSettings.encode(RecentApps.record(current, appKey))
+            val recent = ShelfSettings.decode(prefs[key].orEmpty())
+            val usage = FrequentApps.decode(prefs[usageKey].orEmpty())
+            prefs[key] = ShelfSettings.encode(RecentApps.record(recent, appKey))
+            prefs[usageKey] = FrequentApps.encode(FrequentApps.record(usage, appKey, now))
         }
     }
-    suspend fun clear() { store.edit { it.remove(key) } }
+
+    suspend fun clear() {
+        store.edit {
+            it.remove(key)
+            it.remove(usageKey)
+        }
+    }
 }

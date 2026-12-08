@@ -2,6 +2,7 @@ package com.prismglass.launcher.search
 
 import org.junit.Assert.*
 import org.junit.Test
+import com.prismglass.launcher.ha.HaConnection
 import com.prismglass.launcher.ha.HaSettings
 
 /** Entity names and addresses are synthetic test data. */
@@ -38,5 +39,9 @@ class UniversalSearchTest {
         assertNull(HaEntities.serviceUrl(settings, entities.last()))
         assertEquals("""{"entity_id":"light.salon"}""", HaEntities.serviceBody(hits.first()))
         assertEquals("turn_on", HaEntity("scene.wieczor", "Wieczór", "x").service)
+        val auto = settings.copy(remoteUrl = "https://ha.example.com", connection = HaConnection.AUTO,
+            homeWifiNetworks = setOf("my-home"))
+        assertEquals("http://192.168.1.10:8123/api/states", HaEntities.statesUrl(auto, "my-home").toString())
+        assertEquals("https://ha.example.com/api/services/light/toggle", HaEntities.serviceUrl(auto, hits.first()).toString())
     }
 }

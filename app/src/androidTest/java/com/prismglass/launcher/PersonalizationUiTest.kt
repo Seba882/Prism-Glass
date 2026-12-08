@@ -32,6 +32,11 @@ import org.junit.*
 import org.junit.Assert.*
 import org.junit.runner.RunWith
 import com.prismglass.launcher.home.LauncherViewModel
+import com.prismglass.launcher.apps.RecentAppsRepository
+import com.prismglass.launcher.apps.recentAppsDataStore
+import com.prismglass.launcher.pet.PetRepository
+import com.prismglass.launcher.pet.PetSettings
+import com.prismglass.launcher.pet.petDataStore
 import com.prismglass.launcher.settings.*
 import com.prismglass.launcher.workspace.*
 
@@ -46,6 +51,8 @@ class PersonalizationUiTest {
     private lateinit var model: LauncherViewModel
     private lateinit var original: LayoutState
     private lateinit var preferences: LauncherPreferences
+    private lateinit var petSettings: PetSettings
+    private val petRepository get() = PetRepository(instrumentation.targetContext.petDataStore)
     private var previousHomes: List<String> = emptyList()
     private val user by lazy { shell("am get-current-user").trim().toInt() }
     private fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command))
@@ -58,6 +65,8 @@ class PersonalizationUiTest {
             model.layoutRepository.initialize()
             original = model.layoutRepository.state.first { it != null }!!
             preferences = model.preferencesRepository.data.first()
+            petSettings = petRepository.settings.first()
+            petRepository.update { PetSettings() }
             model.preferencesRepository.update { LauncherPreferences() }
             model.layoutRepository.edit { LayoutState() }
         }
@@ -71,6 +80,7 @@ class PersonalizationUiTest {
             runBlocking {
                 if (::original.isInitialized) model.layoutRepository.edit { original }
                 if (::preferences.isInitialized) model.preferencesRepository.update { preferences }
+                if (::petSettings.isInitialized) petRepository.update { petSettings }
             }
         }
         if (previousHomes.isEmpty()) shell("cmd role remove-role-holder --user $user android.app.role.HOME com.prismglass.launcher")
@@ -108,6 +118,25 @@ class PersonalizationUiTest {
         var node: AccessibilityNodeInfo? = null
         compose.waitUntil(15_000) { node = find(instrumentation.uiAutomation.rootInActiveWindow, 0); node != null }
         return node!!
+    }
+
+    @Test fun colorThemesCanBeSwitchedWithoutLosingThePrismAccent() {
+        openSection("THEMES")
+        compose.onNodeWithTag("accent:1").performScrollTo().performClick()
+        waitPreferences { it.accentColor == AccentPalette.presets[1] }
+        compose.onNodeWithTag("theme:LIGHT").performScrollTo().performClick()
+        waitPreferences { it.theme == ThemeMode.LIGHT }
+        compose.onNodeWithTag("colorTheme:MATRIX").performScrollTo().performClick()
+        waitPreferences { it.colorTheme == ColorTheme.MATRIX && it.theme == ThemeMode.LIGHT }
+        compose.onNodeWithTag("accent:1").assertDoesNotExist()
+        compose.onNodeWithTag("theme:LIGHT").assertDoesNotExist()
+        closeSettings()
+        openSection("THEMES")
+        compose.onNodeWithTag("colorTheme:MATRIX").assertIsSelected()
+        compose.onNodeWithTag("colorTheme:PRISM").performScrollTo().performClick()
+        waitPreferences { it.colorTheme == null && it.theme == ThemeMode.LIGHT }
+        compose.onNodeWithTag("accent:1").assertIsSelected()
+        compose.onNodeWithTag("theme:LIGHT").assertExists()
     }
 
     @Test fun uninstallCancellationKeepsShortcutsAndConfirmationRemovesPackageAndCompactsFolder() {
@@ -339,8 +368,9 @@ class PersonalizationUiTest {
         compose.onNodeWithTag("previewUndo").assertIsNotEnabled()
         assertEquals(original, model.preferences.value.glass.transparency)
         slider.performSemanticsAction(SemanticsActions.SetProgress) { it(target.toFloat()) }
-        compose.onNodeWithTag("previewSave").performClick()
-        waitPreferences { it.glass.transparency == target }
+        compose.onNodeWithTag("previewCorners").performSemanticsAction(SemanticsActions.SetProgress) { it(8f) }
+        compose.onNodeWithTag("previewSave").performScrollTo().performClick()
+        waitPreferences { it.glass.transparency == target && it.glass.corners == 8 }
         compose.onNodeWithTag("glassPreviewOpen").assertIsDisplayed()
     }
 
@@ -359,7 +389,7 @@ class PersonalizationUiTest {
     @Test fun drawerCategoriesCanBeCreatedFilteredAndKeptAfterReopening() {
         val app = fixture()
         compose.openDrawer()
-        compose.onNodeWithTag("drawerCategoriesManage").performClick()
+        compose.drawerAction("drawerCategoriesManage")
         compose.onNodeWithTag("drawerCategoryNew").performClick()
         compose.onNodeWithTag("drawerCategoryName").performTextInput("Dom")
         compose.onNodeWithTag("drawerCategorySearch").performTextInput(app.component.packageName)
@@ -373,10 +403,151 @@ class PersonalizationUiTest {
         compose.openDrawer()
         compose.onNodeWithTag("drawerCategoryAll").assertIsSelected()
         compose.onNodeWithTag("drawerCategory:Dom").performClick()
-        compose.onNodeWithTag("drawerCategoriesManage").performClick()
+        compose.drawerAction("drawerCategoriesManage")
         compose.onNodeWithTag("drawerCategoryDelete").performClick()
         waitPreferences { it.drawerCategories.isEmpty() }
-        compose.onNodeWithTag("drawerCategoryAll").assertIsSelected()
+        compose.onNodeWithTag("drawerCategoryAll").assertDoesNotExist()
+        compose.onNodeWithTag("app:${app.key}").assertIsDisplayed()
+    }
+
+    @Test fun rowsAndColumnsCanBeChangedFromTheDrawer() {
+        val app = model.state.value.apps.first()
+        val tile = compose.onNodeWithTag("app:${app.key}")
+        compose.openDrawer()
+        compose.drawerAction("drawerLayoutSettings")
+        compose.onNodeWithTag("drawerColumns-plus").performScrollTo().performClick()
+        compose.onNodeWithTag("drawerAutoRows").performScrollTo().performClick()
+        waitPreferences { it.drawerRows == 5 }
+        compose.onNodeWithTag("drawerRows-plus").performScrollTo().performClick()
+        waitPreferences { it.drawerColumns == 5 && it.drawerRows == 6 }
+        closeSettings()
+        val compact = tile.fetchSemanticsNode().boundsInRoot.height
+
+        compose.drawerAction("drawerLayoutSettings")
+        for (rows in 5 downTo 4) {
+            compose.onNodeWithTag("drawerRows-minus").performScrollTo().performClick()
+            waitPreferences { it.drawerRows == rows }
+        }
+        closeSettings()
+        assertTrue(tile.fetchSemanticsNode().boundsInRoot.height > compact)
+    }
+
+    @Test fun drawerMenuShowsAndChangesAppSortOrder() {
+        val available = model.state.value.apps
+        val first = "app:${available.first().key}"
+        val last = "app:${available.last().key}"
+        compose.openDrawer()
+        compose.onNodeWithTag(first).assertIsDisplayed()
+        compose.onNodeWithTag("drawerMore").performClick()
+        compose.onNodeWithTag("drawerLayoutSettings").assertTextContains("A–Z")
+        compose.onNodeWithTag("drawerLayoutSettings").performClick()
+        val sortOrder = compose.onNodeWithTag("drawerSortOrder")
+        sortOrder.performScrollTo().performClick()
+        compose.onNodeWithTag("drawerSort:descending").performClick()
+        waitPreferences { it.reverseApps }
+        closeSettings()
+        compose.onNodeWithTag(last).assertIsDisplayed()
+        compose.onNodeWithTag("drawerMore").performClick()
+        compose.onNodeWithTag("drawerLayoutSettings").assertTextContains("Z–A")
+        compose.onNodeWithTag("newDrawerFolder").assertIsDisplayed()
+    }
+
+    @Test fun dockCanBeHiddenIndependentlyOfTheAppShelf() {
+        val app = fixture()
+        runBlocking { model.preferencesRepository.update { it.copy(shelf = it.shelf.copy(apps = listOf(app.key))) } }
+        waitPreferences { it.shelf.apps == listOf(app.key) }
+        openSection("DOCK")
+        compose.onNodeWithTag("dockHeight").assertExists()
+        compose.onNodeWithTag("dockVisible").performClick()
+        waitPreferences { !it.dockVisible }
+        compose.onNodeWithTag("dockHeight").assertDoesNotExist()
+        compose.onNodeWithTag("shelfPick").assertExists()
+        closeSettings()
+        compose.onNodeWithTag("pageIndicator", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("shelf:${app.key}").assertIsDisplayed()
+        compose.openDrawer()
+        compose.onNodeWithTag("app:${app.key}").performSemanticsAction(SemanticsActions.OnLongClick) { it() }
+        compose.onNodeWithTag("addHome").assertExists()
+        compose.onNodeWithTag("addDock").assertDoesNotExist()
+    }
+
+    @Test fun recentlyOpenedAppsStayAboveTheDrawerGridWhenItScrolls() {
+        val store = compose.activity.applicationContext.recentAppsDataStore
+        val originalRecents = runBlocking { store.data.first() }
+        try {
+            val first = fixture()
+            val last = model.state.value.apps.first { it.key != first.key }
+            runBlocking {
+                val repository = RecentAppsRepository(store)
+                repository.clear()
+                val now = System.currentTimeMillis()
+                repository.record(first.key, now - 2)
+                repository.record(first.key, now - 1)
+                repository.record(last.key, now)
+            }
+            compose.openDrawer()
+            val recent = compose.onNodeWithTag("recentRow")
+            val grid = compose.onNodeWithTag("appsGrid")
+            recent.assertIsDisplayed()
+            assertTrue(recent.fetchSemanticsNode().boundsInRoot.bottom <= grid.fetchSemanticsNode().boundsInRoot.top)
+            grid.performScrollToIndex(model.state.value.apps.lastIndex)
+            recent.assertIsDisplayed()
+            compose.drawerAction("drawerLayoutSettings")
+            compose.onNodeWithTag("drawerTopRow").performScrollTo().performClick()
+            compose.onNodeWithTag("drawerTopRow:FREQUENT").performClick()
+            waitPreferences { it.drawerTopRow == DrawerTopRow.FREQUENT }
+            closeSettings()
+            compose.onNodeWithText(compose.activity.getString(R.string.drawer_frequent)).assertIsDisplayed()
+            val firstTile = compose.onNodeWithTag("topRow:${first.key}").fetchSemanticsNode().boundsInRoot
+            val lastTile = compose.onNodeWithTag("topRow:${last.key}").fetchSemanticsNode().boundsInRoot
+            assertTrue(firstTile.left < lastTile.left)
+        } finally {
+            runBlocking { store.updateData { originalRecents } }
+        }
+    }
+
+    @Test fun automaticDrawerFoldersGroupInstalledAppsAndKeepTheHomeShortcut() {
+        val app = fixture()
+        val desktop = LayoutItem("category-pinned", title = app.label, appKey = app.key, container = pageContainer(0), position = 0)
+        runBlocking { model.layoutRepository.edit { it.copy(items = listOf(desktop)) } }
+        try {
+            openSection("DRAWER")
+            compose.onNodeWithTag("automaticDrawerFolders").performScrollTo().performClick()
+            waitPreferences { it.automaticDrawerFolders }
+            compose.waitUntil(15_000) {
+                model.workspace.value.layout?.items?.count { it.container == DRAWER && it.isFolder } == 22
+            }
+            val layout = model.workspace.value.layout!!
+            val folders = layout.items.filter { it.container == DRAWER && it.isFolder }
+            assertTrue(folders.any { it.title == "SpyroSoft" })
+            assertTrue(folders.any { it.title == "Transport" })
+            assertEquals(desktop, layout.at(pageContainer(0), 0))
+            val folder = folders.single { folder -> layout.children(folder.id).any { it.appKey == app.key } }
+            val shortcut = layout.children(folder.id).single { it.appKey == app.key }
+            closeSettings()
+            compose.openDrawer()
+            val tag = "drawerFolder:${folder.id}"
+            compose.onNodeWithTag("appsGrid").performScrollToNode(hasTestTag(tag))
+            compose.onNodeWithTag(tag).performClick()
+            compose.onNodeWithTag("folderContents").performScrollToNode(hasTestTag("item:${shortcut.id}"))
+            compose.onNodeWithTag("item:${shortcut.id}").assertIsDisplayed()
+        } finally {
+            runBlocking { model.preferencesRepository.update { it.copy(automaticDrawerFolders = false) } }
+        }
+    }
+
+    @Test fun drawerFolderDisplaysAppsAlphabeticallyEvenWhenTheyWereAddedInReverseOrder() {
+        val folder = LayoutItem("alphabetical-drawer", title = "Moje aplikacje", container = DRAWER, position = 0)
+        val container = folderContainer(folder.id)
+        val zebra = LayoutItem("zebra", title = "Zebra", appKey = "zebra", container = container, position = 0)
+        val apple = LayoutItem("apple", title = "Apple", appKey = "apple", container = container, position = 1)
+        runBlocking { model.layoutRepository.edit { it.copy(items = listOf(folder, zebra, apple)) } }
+        compose.waitUntil(10_000) { model.workspace.value.layout?.children(folder.id)?.size == 2 }
+        compose.openDrawer()
+        compose.onNodeWithTag("drawerFolder:${folder.id}").performClick()
+        val first = compose.onNodeWithTag("item:${apple.id}").fetchSemanticsNode().boundsInRoot
+        val second = compose.onNodeWithTag("item:${zebra.id}").fetchSemanticsNode().boundsInRoot
+        assertTrue(first.center.x < second.center.x)
     }
 
     @Test fun downwardDrawerGestureClosesOnlyWhenStartedAtTheTop() {
@@ -406,7 +577,7 @@ class PersonalizationUiTest {
                 glass = GlassSettings(mode = GlassMode.ULTRA, transparency = 100, reflections = 100)) } }
             waitPreferences { it.theme == theme && it.glass.transparency == 100 }
             compose.openDrawer()
-            val labels = listOf(R.string.search_apps, R.string.drawer_categories, R.string.home, R.string.all_apps)
+            val labels = listOf(R.string.search_apps, R.string.all_apps)
                 .map { compose.activity.getString(it) } + "Dom"
             val dark = theme == ThemeMode.DARK
             for (label in labels) {
@@ -419,8 +590,13 @@ class PersonalizationUiTest {
             val heading = compose.onNodeWithText(compose.activity.getString(R.string.all_apps), useUnmergedTree = true)
                 .fetchSemanticsNode().boundsInRoot
             val home = compose.onNodeWithTag("homeButton").fetchSemanticsNode().boundsInRoot
-            assertTrue("Pulpit should share the title row", home.center.y in heading.top..heading.bottom)
-            assertTrue("Pulpit should sit to the right of the title", home.left >= heading.right)
+            val more = compose.onNodeWithTag("drawerMore").fetchSemanticsNode().boundsInRoot
+            val search = compose.onNodeWithTag("appSearch").fetchSemanticsNode().boundsInRoot
+            assertTrue("The title should fit between the two header buttons", home.right <= heading.left && heading.right <= more.left)
+            assertTrue("Search should span the header width on its own row", search.left <= heading.left && search.right >= more.right && search.top >= home.bottom)
+            compose.onNodeWithTag("drawerCategoriesManage").assertDoesNotExist()
+            compose.onNodeWithTag("drawerLayoutSettings").assertDoesNotExist()
+            compose.onNodeWithTag("newDrawerFolder").assertDoesNotExist()
             compose.onNodeWithTag("drawerCategory:Dom").performClick().assertIsSelected()
             val appName = textLayout(compose.onNodeWithTag("appLabel:${app.key}", useUnmergedTree = true))
             val foreground = appName.layoutInput.style.color.luminance()
@@ -459,6 +635,21 @@ class PersonalizationUiTest {
         area = compose.onNodeWithTag("desktopPager").fetchSemanticsNode().boundsInRoot
         compose.onNodeWithTag("launcherRoot").performTouchInput { swipe(Offset(area.center.x, area.top + 80f), Offset(area.center.x, area.bottom - 80f), 400) }
         compose.waitUntil(10_000) { runCatching { compose.onNodeWithTag("appSearch").assertIsFocused(); true }.getOrDefault(false) }
+    }
+
+    @Test fun upwardSwipeFromDockOpensAppDrawerBeforeRelease() {
+        val shelf = compose.onNodeWithTag("shelfHandle").fetchSemanticsNode().boundsInRoot
+        val root = compose.onNodeWithTag("launcherRoot")
+        root.performTouchInput {
+            down(shelf.center.copy(y = shelf.top - shelf.height / 2))
+            moveBy(Offset(0f, -shelf.height * 1.5f), delayMillis = 96)
+        }
+        try {
+            compose.onNodeWithTag("appSearch").assertIsDisplayed()
+        } finally {
+            root.performTouchInput { up() }
+        }
+        compose.onNodeWithTag("appSearch").assertIsDisplayed()
     }
 
     @Test fun doubleTapAndLongPressUseSavedAssignments() {
@@ -547,6 +738,15 @@ class PersonalizationUiTest {
         compose.onNodeWithTag("folderContents").assertDoesNotExist()
         compose.onNodeWithTag("appSearch").assertDoesNotExist()
         assertEquals(2, model.workspace.value.layout!!.items.size)
+        compose.onNodeWithText("Zamknij").performClick()
+        runBlocking { model.layoutRepository.edit { LayoutState(LayoutConfig(dockSlots = 6), listOf(
+            LayoutItem("pinch-dock-1", title = app.label, appKey = app.key, container = DOCK, position = 1),
+            LayoutItem("pinch-dock-2", title = "Folder", container = DOCK, position = 2))) } }
+        val dockApp = compose.onNodeWithTag("item:pinch-dock-1").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.center
+        val dockFolder = compose.onNodeWithTag("item:pinch-dock-2").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.center
+        pinch(dockApp, dockFolder, .45f)
+        compose.onNodeWithTag("desktopSettings").assertIsDisplayed()
+        compose.onNodeWithTag("folderContents").assertDoesNotExist()
     }
 
     @Test fun tinyPinchAndSpreadDoNotOpenDesktopOptions() {

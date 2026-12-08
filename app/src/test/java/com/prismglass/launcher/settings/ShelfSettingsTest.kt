@@ -29,10 +29,12 @@ class ShelfSettingsTest {
     }
     @Test fun dropInsertsBeforeTargetOrMovesWithinShelf() {
         val shelf = ShelfSettings(apps = listOf("a", "b", "c"))
-        assertEquals(listOf("a", "x", "b", "c"), shelf.insert("x", before = "b").apps)
+        assertEquals(listOf("a", "x", "b", "c"), shelf.insert("x", anchor = "b").apps)
         assertEquals(listOf("a", "b", "c", "x"), shelf.insert("x").apps)
-        assertEquals(listOf("c", "a", "b"), shelf.insert("c", before = "a").apps)
-        assertSame(shelf, shelf.insert("b", before = "b")) // dropped on itself: unchanged
+        assertEquals(listOf("c", "a", "b"), shelf.insert("c", anchor = "a").apps)
+        assertEquals(listOf("b", "a", "c"), shelf.insert("a", anchor = "b", after = true).apps)
+        assertEquals(listOf("a", "c", "b"), shelf.insert("b", anchor = "c", after = true).apps)
+        assertSame(shelf, shelf.insert("b", anchor = "b"))
         val full = ShelfSettings(apps = (1..ShelfSettings.MAX_APPS).map { "k$it" })
         assertSame(full, full.insert("new"))
         assertFalse(full.canAccept("new")); assertTrue(full.canAccept("k1"))
@@ -43,5 +45,11 @@ class ShelfSettingsTest {
         val tooBig = LauncherPreferences(shelf = ShelfSettings(iconSize = 200))
         assertEquals(ShelfSettings.ICON_SIZES.last, PreferencesRepository.decode(PreferencesRepository.snapshot(tooBig)).shelf.iconSize)
         assertEquals(40, PreferencesRepository.decode(androidx.datastore.preferences.core.emptyPreferences()).shelf.iconSize)
+    }
+
+    @Test fun shelfBackgroundIsTransparentByDefaultAndSavesDarkOptIn() {
+        assertFalse(PreferencesRepository.decode(emptyPreferences()).shelf.darkBackground)
+        val value = LauncherPreferences(shelf = ShelfSettings(darkBackground = true))
+        assertTrue(PreferencesRepository.decode(PreferencesRepository.snapshot(value)).shelf.darkBackground)
     }
 }

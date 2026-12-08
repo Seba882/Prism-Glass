@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.net.http.SslError
 import android.view.ViewGroup
 import android.view.MotionEvent
+import android.view.View
 import android.os.Message
 import android.webkit.*
 import java.io.ByteArrayInputStream
@@ -104,10 +105,8 @@ class HaWebView(context: Context, private val origins: Set<String>,
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when(event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                val edge = 48 * resources.displayMetrics.density
-                // A generous right half starts page navigation; the left interior
-                // stays available for horizontal dashboard controls and maps.
-                parent?.requestDisallowInterceptTouchEvent(event.x > edge && event.x < width * .5f)
+                val returnEdge = isHaReturnEdge(event.x, width, resources.displayMetrics.density, layoutDirection == View.LAYOUT_DIRECTION_RTL)
+                parent?.requestDisallowInterceptTouchEvent(!returnEdge)
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> parent?.requestDisallowInterceptTouchEvent(false)
         }

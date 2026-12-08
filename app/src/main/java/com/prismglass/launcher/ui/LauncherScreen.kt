@@ -1,5 +1,8 @@
 package com.prismglass.launcher.ui
 
+import com.prismglass.launcher.assist.configurePetAssist
+import com.prismglass.launcher.assist.rememberAssistPetAction
+
 import androidx.compose.ui.graphics.Color
 
 import androidx.activity.compose.BackHandler
@@ -21,8 +24,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.focus.FocusRequester
@@ -38,10 +43,12 @@ import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.animateTo
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -53,6 +60,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.prismglass.launcher.R
 import com.prismglass.launcher.apps.AppSearch
+import com.prismglass.launcher.apps.FrequentApps
 import com.prismglass.launcher.apps.LauncherApp
 import com.prismglass.launcher.home.LauncherViewModel
 import com.prismglass.launcher.workspace.*
@@ -77,8 +85,14 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
     val petPhoto by pet.photo.collectAsStateWithLifecycle()
     val petTracker = remember { GridSurfaceTracker() }
     val storedPreferences = LocalLauncherPreferences.current
-    val prefs = if(com.prismglass.launcher.BuildConfig.DISCOVER_AVAILABLE) storedPreferences
+    val prefs = if (com.prismglass.launcher.BuildConfig.DISCOVER_AVAILABLE) storedPreferences
         else storedPreferences.copy(discover = storedPreferences.discover.copy(enabled = false))
+    val assistContext = androidx.compose.ui.platform.LocalContext.current
+    val talkToPet = rememberAssistPetAction(prefs.ha)
+    val petTap by rememberUpdatedState(if (petSettings.talkMode) talkToPet else pet::tapPet)
+    LaunchedEffect(assistContext, prefs.ha.localUrl, petSettings.talkMode) {
+        assistContext.configurePetAssist(prefs.ha, petSettings.talkMode)
+    }
     val widgetController = LocalWidgetController.current
     var personalization by rememberSaveable { mutableStateOf(false) }
     var settingsSection by rememberSaveable { mutableStateOf<String?>(null) }
@@ -97,8 +111,8 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
     val searchFocus = remember { FocusRequester() }
     val resourceValues by rememberUpdatedState(LocalResources.current)
     val state by model.state.collectAsStateWithLifecycle()
-    LaunchedEffect(state.apps, state.revision, prefs.iconPack, prefs.iconOverrides) {
-        model.repository.warmIcons(state.apps, prefs.iconPack, com.prismglass.launcher.icons.decodeIconChoices(prefs.iconOverrides))
+    LaunchedEffect(prefs.automaticDrawerFolders, prefs.locked, prefs.hiddenApps) {
+        if (prefs.automaticDrawerFolders && !prefs.locked) model.refresh()
     }
     val workspace by model.workspace.collectAsStateWithLifecycle()
     val layout = workspace.layout
@@ -118,11 +132,14 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
     var menu by remember { mutableStateOf<ItemPayload?>(null) }
     var editingIcon by remember { mutableStateOf<ItemPayload?>(null) }
     var rename by remember { mutableStateOf<LayoutItem?>(null) }
+    var editingFolderAppearance by remember { mutableStateOf<LayoutItem?>(null) }
     var newFolder by remember { mutableStateOf(false) }
     var removeFolder by remember { mutableStateOf<LayoutItem?>(null) }
     var placement by remember { mutableStateOf<ItemPayload?>(null) }
     var drag by remember { mutableStateOf<IconDrag?>(null) }
     var pageArea by remember { mutableStateOf(Rect.Zero) }
+    var desktopArea by remember { mutableStateOf(Rect.Zero) }
+    var drawerArea by remember { mutableStateOf(Rect.Zero) }
     var pendingPage by remember { mutableStateOf<Int?>(null) }
     val registry = remember { DragRegistry() }
     val pages = remember(prefs.ha.enabled, prefs.discover.enabled, layout?.config?.pages, prefs.petGameEnabled) {
@@ -219,6 +236,7 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
     val messages by rememberUpdatedState(layoutMessages)
     val apps = remember(state.apps) { state.apps.associateBy { it.key } }
     val selectedCategory = drawerCategory?.takeIf { it in prefs.drawerCategories }
+    val drawerGridState = key(showApps, query, selectedCategory, prefs.reverseApps) { rememberLazyGridState() }
     val categoryApps = prefs.drawerCategories[selectedCategory]
     // Microsoft Launcher style drawer: folders on top, then apps that are not in a drawer folder.
     // Searching or filtering by category always shows every matching app.
@@ -232,38 +250,57 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
     val visibleLayout = remember(layout, hiddenWorkFolders) {
         if (hiddenWorkFolders.isEmpty()) layout else layout?.let { l -> l.copy(items = l.items.filterNot { it.id in hiddenWorkFolders || it.container.removePrefix("folder:") in hiddenWorkFolders && it.container.startsWith("folder:") }) }
     }
-    val drawerFolders = remember(layout, hiddenWorkFolders) { layout?.items.orEmpty().filter { it.isFolder && it.container == DRAWER && it.id !in hiddenWorkFolders }.sortedBy { it.title.lowercase() } }
-    val inDrawerFolders = remember(layout, drawerFolders) { drawerFolders.flatMapTo(HashSet()) { f -> layout?.children(f.id).orEmpty().mapNotNull { it.appKey } } }
+    val drawerLocale = LocalConfiguration.current.locales[0] ?: java.util.Locale.ROOT
+    val drawerFolders = remember(layout, hiddenWorkFolders, drawerLocale) {
+        val folders = layout?.items.orEmpty().filter { it.isFolder && it.container == DRAWER && it.id !in hiddenWorkFolders }
+        AppSearch.alphabetical(folders, drawerLocale, LayoutItem::title, LayoutItem::id)
+    }
+    val drawerLayout = remember(layout, prefs.hiddenApps) {
+        if (prefs.hiddenApps.isEmpty()) layout else layout?.let { current ->
+            val folderContainers = current.items.filter { it.isFolder && it.container == DRAWER }.mapTo(HashSet()) { folderContainer(it.id) }
+            current.copy(items = current.items.filterNot { it.container in folderContainers && it.appKey in prefs.hiddenApps })
+        }
+    }
+    val inDrawerFolders = remember(drawerLayout, drawerFolders) { drawerFolders.flatMapTo(HashSet()) { f -> drawerLayout?.children(f.id).orEmpty().mapNotNull { it.appKey } } }
     val visible = remember(state.apps, query, prefs.hiddenApps, prefs.reverseApps, categoryApps, inDrawerFolders, profileFilter) {
+        val matches = AppSearch.matcher(query)
         state.apps.filter { it.key !in prefs.hiddenApps && (categoryApps == null || it.key in categoryApps) &&
             (!browsingAll || it.key !in inDrawerFolders) && (profileFilter == null || it.isWork == profileFilter) &&
-            AppSearch.matches(it.label, it.component.packageName, query) }
+            matches(it.label, it.component.packageName) }
             .let { if (prefs.reverseApps) it.reversed() else it }
     }
     val shownDrawerFolders = if (browsingAll) drawerFolders else emptyList()
-    val recentKeys by model.recentApps.collectAsStateWithLifecycle()
-    val recentRow = if (browsingAll && prefs.drawerRecentRow) recentKeys.filter { it !in prefs.hiddenApps }.mapNotNull { apps[it] }.take(prefs.drawerColumns) else emptyList()
+    val topRow = if (showApps && browsingAll && prefs.drawerRecentRow) {
+        val recentKeys by model.recentApps.collectAsStateWithLifecycle()
+        val keys = if (prefs.drawerTopRow == DrawerTopRow.FREQUENT) {
+            val usage by model.appUsage.collectAsStateWithLifecycle()
+            remember(usage, apps, prefs.hiddenApps, prefs.drawerColumns, recentKeys) {
+                FrequentApps.top(usage, System.currentTimeMillis(), prefs.drawerColumns, apps.keys, prefs.hiddenApps).ifEmpty { recentKeys }
+            }
+        } else recentKeys
+        keys.asSequence().filterNot { it in prefs.hiddenApps }.mapNotNull { apps[it] }.take(prefs.drawerColumns).toList()
+    } else emptyList()
     var newDrawerFolder by remember { mutableStateOf(false) }
     var folderPicker by remember { mutableStateOf<ItemPayload?>(null) }
+    var addingAppsToFolder by remember { mutableStateOf<String?>(null) }
     val notify: (String) -> Unit = { message -> scope.launch { snackbar.showSnackbar(message) } }
+    val launchApp: (LauncherApp) -> Unit = { app -> if (!model.launchApp(app)) { model.refresh(); notify(launchError) } }
     val launch: (LayoutItem) -> Unit = { item ->
         if (item.isWidget) menu = ItemPayload(item.id, title = item.title)
         else if (item.isFolder) folderId = item.id
         else {
             val app = apps[item.appKey]
             if (app == null) notify(unavailable)
-            else if (!model.launchApp(app)) { model.refresh(); notify(launchError) }
+            else launchApp(app)
         }
     }
     val openMenu: (ItemPayload) -> Unit = { menu = it }
-    var shelfExpanded by rememberSaveable { mutableStateOf(false) }
-    // Drop zone of the shelf: its bounds extended a little upwards and down to the screen edge.
+    val shelfExpansion = rememberShelfExpansion(prefs.shelf.iconSize.dp)
     var shelfArea by remember { mutableStateOf(Rect.Zero) }
-    val shelfSlop = with(LocalDensity.current) { 16.dp.toPx() }
-    val shelfItems = remember { mutableStateMapOf<String, Rect>() }
+    val drawerDragEdge = with(density) { 32.dp.toPx() }
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val shelfApps = remember(prefs.shelf, apps, prefs.hiddenApps) { prefs.shelf.apps.filter { it !in prefs.hiddenApps }.mapNotNull { apps[it] } }
     val folderSuggestions by model.folderSuggestions.collectAsStateWithLifecycle()
-    val launchShelf: (LauncherApp) -> Unit = { app -> if (!model.launchApp(app)) { model.refresh(); notify(launchError) } }
     val drawerCanDismiss by rememberUpdatedState(showApps && menu == null && drag == null && !editDrawerCategories)
     val dismissDrawer by rememberUpdatedState(closeDrawer)
     LaunchedEffect(showApps) {
@@ -279,14 +316,24 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
     LaunchedEffect(showApps, searchRequested) {
         if (showApps && searchRequested) { searchFocus.requestFocus(); searchRequested = false }
     }
+    val undoId by model.undoAvailable.collectAsStateWithLifecycle()
+    LaunchedEffect(undoId) {
+        val id = undoId ?: return@LaunchedEffect
+        val result = snackbar.showSnackbar(resourceValues.getString(R.string.desktop_changed),
+            resourceValues.getString(R.string.glass_undo), duration = SnackbarDuration.Long)
+        if (result == SnackbarResult.ActionPerformed) model.undo(id) else model.dismissUndo(id)
+    }
     LaunchedEffect(model) { model.layoutErrors.collect { snackbar.showSnackbar(messages[it] ?: messages.getValue(null)) } }
     LaunchedEffect(homeEvent) {
         if (homeEvent > 0) {
             showApps = false; query = ""; folderId = null; placement = null; drag = null
             menu = null; rename = null; layoutDialog = false; newFolder = false; removeFolder = null
+            addingAppsToFolder = null
+            editingFolderAppearance = null
             personalization = false; widgetPicker = false; resizingWidget = null
             desktopOptions = false; preview = false
             panelDragging = false
+            if (shelfExpansion.targetValue) scope.launch { shelfExpansion.animateTo(false) }
             pager.scrollToPage(pages.firstDesktop)
         }
     }
@@ -309,6 +356,7 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
         }
     }
     fun targetAt(point: Offset): Pair<Slot, Rect>? {
+        if (shelfArea.contains(point)) return null
         val session = drag
         val item = layout?.items?.find { item -> item.id == session?.payload?.itemId }
         if(item?.occupiesRectangle == true && session != null) {
@@ -322,18 +370,25 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
             }.minByOrNull { (it.value.topLeft - origin).getDistanceSquared() }?.let { it.key to it.value }
         }
         return registry.targets.entries.firstOrNull {
-            (if (folderId != null) it.key.container == folderContainer(folderId!!) else
-                it.key.container == pageContainer(desktopPage) || it.key.container == DOCK) && it.value.contains(point)
+            val container = it.key.container
+            val active = when {
+                folderId != null -> container == folderContainer(folderId!!)
+                showApps -> container == DRAWER
+                else -> container == pageContainer(desktopPage) || container == DOCK
+            }
+            active && it.value.contains(point)
         }?.let { it.key to it.value }
     }
-    val selected = drag?.takeIf { it.moved }?.let { targetAt(it.point)?.first }
+    val selected = drag?.takeIf { it.moved && !shelfArea.contains(it.point) }?.let { targetAt(it.point)?.first }
     val beginDrag by rememberUpdatedState<(Offset) -> Boolean>({ point ->
-        if (onDesktop && layout != null && !layoutDialog && menu == null && !desktopOptions) {
+        if (onDesktop && layout != null && !layoutDialog && menu == null && !desktopOptions && resizingWidget == null) {
             registry.sources.values.lastOrNull { (bounds, payload) ->
                 val item = layout.items.find { it.id == payload.itemId }
                 val visibleLayer = when {
                     folderId != null -> item?.container == folderContainer(folderId!!)
-                    showApps -> payload.itemId == null
+                    showApps -> payload.itemId == null && !payload.fromShelf
+                    shelfArea.contains(point) -> payload.fromShelf
+                    payload.fromShelf -> false
                     else -> item?.container == pageContainer(desktopPage) || item?.container == DOCK
                 }
                 bounds.contains(point) && visibleLayer
@@ -353,59 +408,93 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
             val moved = it.moved || (point - it.start).getDistance() > 12f
             drag = it.copy(point = point, moved = moved)
             if (moved) {
-                showApps = false; placement = null
-                if (prefs.shelf.enabled && it.payload.appKey != null && shelfArea.contains(point)) shelfExpanded = true
+                placement = null
                 if (folderId != null && !folderArea.contains(point)) folderId = null
+                if (showApps && folderId == null && (shownDrawerFolders.isEmpty() ||
+                        (!drawerArea.isEmpty && point.y >= drawerArea.bottom - drawerDragEdge && point.y > it.start.y && targetAt(point) == null))) {
+                    showApps = false
+                }
+                if (!it.payload.fromShelf && prefs.shelf.enabled && prefs.shelf.rows > 1 && it.payload.appKey != null &&
+                    shelfArea.contains(point) && !shelfExpansion.targetValue) {
+                    scope.launch { shelfExpansion.animateTo(true) }
+                }
             }
         }
     })
     val endDrag by rememberUpdatedState<() -> Unit>({
         drag?.let { session ->
             val shelfKey = session.payload.appKey
-            if (!session.moved) menu = session.payload
+            if (!session.moved) {
+                val widget = layout?.items?.find { it.id == session.payload.itemId && it.isWidget }
+                val info = widget?.widgetId?.let { id -> runCatching { widgetController?.manager?.getAppWidgetInfo(id) }.getOrNull() }
+                if (widget != null && !prefs.locked && canResizeWidget(widget, info)) resizingWidget = widget
+                else menu = session.payload
+            }
             else if (shelfKey != null && prefs.shelf.enabled && shelfArea.contains(session.point)) {
-                // Drop on the shelf: drawer apps are added, desktop/dock/folder shortcuts are moved.
-                if (prefs.shelf.canAccept(shelfKey)) {
-                    val before = shelfItems.entries.firstOrNull { it.value.contains(session.point) }?.key
-                    model.updatePreferences { p -> p.copy(shelf = p.shelf.insert(shelfKey, before)) }
-                    session.payload.itemId?.let { model.removeItem(it) }
+                val visible = shelfApps.take(prefs.shelf.capacity).mapNotNull { app ->
+                    registry.sources["shelf:${app.key}"]?.first?.takeUnless(Rect::isEmpty)?.let { app.key to it }
                 }
+                val destination = visible.firstOrNull { (_, bounds) -> bounds.contains(session.point) }
+                val after = destination == null || ((session.point.x >= destination.second.center.x) != rtl)
+                model.moveToShelf(session.payload, destination?.first ?: visible.lastOrNull()?.first, after)
             } else {
                 val target = targetAt(session.point)
                 if (target != null) {
                     val (slot, bounds) = target
-                    val center = bounds.center
-                    val merge = layout?.at(slot.container, slot.position)?.isExpandedFolder == true ||
-                        (kotlin.math.abs(session.point.x - center.x) < bounds.width * .30f &&
-                            kotlin.math.abs(session.point.y - center.y) < bounds.height * .30f)
-                    model.place(session.payload, slot, merge)
+                    if (slot.container == DRAWER) {
+                        layout?.at(DRAWER, slot.position)?.let { folder ->
+                            model.editLayout { LayoutEngine.addToFolder(it, session.payload, folder.id) }
+                        }
+                    } else {
+                        val center = bounds.center
+                        val merge = layout?.at(slot.container, slot.position)?.isExpandedFolder == true ||
+                            (kotlin.math.abs(session.point.x - center.x) < bounds.width * .30f &&
+                                kotlin.math.abs(session.point.y - center.y) < bounds.height * .30f)
+                        model.place(session.payload, slot, merge)
+                    }
                 }
             }
         }
         drag = null
     })
     val activeDrag by rememberUpdatedState(drag)
-    val activePageArea by rememberUpdatedState(pageArea)
     LaunchedEffect(drag?.payload) {
         while (activeDrag != null) {
             delay(650)
             val session = activeDrag ?: break
-            if (session.moved && folderId == null && activePageArea.contains(session.point)) {
+            if (showApps) {
+                if (session.moved && folderId == null && drawerArea.contains(session.point) && session.point.y < drawerArea.top + drawerDragEdge) {
+                    drawerGridState.scrollBy(-drawerArea.height / 2)
+                }
+                continue
+            }
+            val bounds = pageArea
+            if (session.moved && folderId == null && bounds.contains(session.point) && !shelfArea.contains(session.point)) {
                 val target = when {
-                    session.point.x < activePageArea.left + edge -> pages.desktop(pager.currentPage) - 1
-                    session.point.x > activePageArea.right - edge -> pages.desktop(pager.currentPage) + 1
+                    session.point.x < bounds.left + edge -> pages.desktop(pager.currentPage) - 1
+                    session.point.x > bounds.right - edge -> pages.desktop(pager.currentPage) + 1
                     else -> pages.desktop(pager.currentPage)
                 }
                 if (target in 0 until pages.desktops && target != pages.desktop(pager.currentPage)) pager.scrollToPage(pages.index(target))
             }
         }
     }
+    val desktopGesturesAvailable = onDesktop && !desktopOptions && layout != null && !showApps && folderId == null &&
+        placement == null && drag == null && !layoutDialog && menu == null && rename == null && !newFolder &&
+        removeFolder == null && !personalization && !widgetPicker && resizingWidget == null
+    val pinchAvailable by rememberUpdatedState<(Offset) -> Boolean>({ point ->
+        desktopGesturesAvailable && editingIcon == null && !shelfArea.contains(point)
+    })
     val gestureEligible by rememberUpdatedState<(Offset) -> Boolean>({ point ->
-        onDesktop && !desktopOptions && layout != null && !showApps && folderId == null && placement == null && drag == null &&
-            !layoutDialog && menu == null && rename == null && !newFolder && removeFolder == null &&
-            !personalization && !widgetPicker && resizingWidget == null &&
+        desktopGesturesAvailable &&
+            !shelfArea.contains(point) &&
             pageArea.contains(point) && point.x > pageArea.left + edge && point.x < pageArea.right - edge &&
             registry.sources.values.none { it.first.contains(point) }
+    })
+    val closeShelfOnTap by rememberUpdatedState<(Offset) -> Unit>({ point ->
+        if (desktopGesturesAvailable && pageArea.contains(point) && shelfExpansion.targetValue) {
+            scope.launch { shelfExpansion.animateTo(false) }
+        }
     })
     val desktopLabelHeight = workspaceLabelHeight(prefs)
     val verticalGestures by rememberUpdatedState<() -> Boolean>({
@@ -416,14 +505,20 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
         pageArea.height + 1 >= required
     })
     val swipeEligible by rememberUpdatedState<(Offset) -> Boolean>({ point ->
-        onDesktop && !desktopOptions && layout != null && !showApps && folderId == null && placement == null && drag == null &&
-            !layoutDialog && menu == null && rename == null && !newFolder && removeFolder == null &&
-            !personalization && !widgetPicker && resizingWidget == null && (pageArea.contains(point) ||
+        desktopGesturesAvailable && !shelfArea.contains(point) && (pageArea.contains(point) ||
                 layout.items.any { !it.isWidget && registry.sources["item:${it.id}"]?.first?.contains(point) == true }) &&
             layout.items.none { it.isWidget && registry.sources["item:${it.id}"]?.first?.contains(point) == true }
     })
     val iconAt by rememberUpdatedState<(Offset) -> Boolean>({ point ->
         layout?.items?.any { !it.isWidget && registry.sources["item:${it.id}"]?.first?.contains(point) == true } == true
+    })
+    val swipeUpOpensApps = prefs.gestures[DesktopGesture.SWIPE_UP]?.action == GestureAction.APPS
+    val drawerStartAtBottom = with(density) { 48.dp.toPx() }
+    val quickDrawerSwipe by rememberUpdatedState<(Offset) -> Boolean>({ point ->
+        swipeUpOpensApps && desktopGesturesAvailable && desktopArea.contains(point) && !shelfArea.contains(point) &&
+            if (pageArea.contains(point)) {
+                swipeEligible(point) && (verticalGestures() || iconAt(point) || point.y >= pageArea.bottom - drawerStartAtBottom)
+            } else point.y >= pageArea.bottom
     })
     val performGesture by rememberUpdatedState<(DesktopGesture) -> Unit>({ gesture ->
         val binding = prefs.gestures[gesture] ?: GestureBinding()
@@ -434,11 +529,12 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
             GestureAction.SETTINGS -> if (gesture == DesktopGesture.LONG_PRESS) desktopOptions = true else personalization = true
             GestureAction.WIDGETS -> widgetPicker = true
             GestureAction.ASSISTANT -> assistantOpen = true
+            GestureAction.APP -> apps[binding.appKey]?.let(launchApp) ?: systemActions.execute(binding)
             GestureAction.NONE -> Unit
             else -> systemActions.execute(binding)
         }
     })
-    val nativeWidgetAt by rememberUpdatedState<(Offset) -> Boolean>({ point -> !showApps && onDesktop && layout?.items?.any { item ->
+    val nativeWidgetAt by rememberUpdatedState<(Offset) -> Boolean>({ point -> !showApps && onDesktop && !shelfArea.contains(point) && layout?.items?.any { item ->
                 item.isWidget && item.container == pageContainer(desktopPage) && registry.sources["item:${item.id}"]?.first?.contains(point) == true
             } == true })
     // Keep one animation clock across desktop pages; panel boundaries reveal the scene spatially.
@@ -469,9 +565,19 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
     }.pointerInput(preview) {
         if (preview) return@pointerInput
         detectDesktopGestures({ gestureEligible(it) }, { verticalGestures() || iconAt(it) }, { performGesture(it) }, { swipeEligible(it) },
+            pinchEligible = { pinchAvailable(it) },
+            fastSwipeUp = { quickDrawerSwipe(it) },
             onPinch = { desktopOptions = true },
-            onTap = { point -> if(petVisible) { val touched = pet.hit(point); pet.touch(point); if(touched) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove) } },
-            interceptTap = { point -> petVisible && !nativeWidgetAt(point) && pet.hit(point) })
+            onTap = { point ->
+                closeShelfOnTap(point)
+                if (petVisible) {
+                    if (pet.hit(point)) {
+                        petTap()
+                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                    } else pet.touch(point)
+                }
+            },
+            interceptTap = { point -> petVisible && !shelfArea.contains(point) && !nativeWidgetAt(point) && pet.hit(point) })
     }) {
         HorizontalPager(pager, beyondViewportPageCount = 2,
             key = { pages.key(it) }, userScrollEnabled = !preview && !gameLocked && drag == null && resizingWidget == null && placement == null && !showApps && folderId == null,
@@ -482,7 +588,7 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
         val page = pages.desktop(screen)
         val drawerHere = showApps && screen == pager.currentPage
         val needsBackdrop = menu != null || layoutDialog || personalization || widgetPicker ||
-            rename != null || newFolder || removeFolder != null || editDrawerCategories
+            rename != null || newFolder || removeFolder != null || editDrawerCategories || editingFolderAppearance != null
         val labelBackdrop = when {
             drawerHere -> WorkspaceLabelBackdrop.SURFACE
             petSettings.wallpaperEnabled && petSettings.background.isProcedural -> WorkspaceLabelBackdrop.DARK
@@ -507,124 +613,142 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
             Box(Modifier.fillMaxSize()) {
             InteractiveWallpaperLayer(pet, petSettings, Modifier.fillMaxSize().recordGlassBackdrop(wallpaperBackdrop))
             Column(Modifier.fillMaxSize().padding(insets).imePadding().padding(horizontal = prefs.margin.dp)) {
-                if (preview && screen == pager.currentPage) {
-                    GlassDrawerPreview(state.apps.filter { it.key !in prefs.hiddenApps }, model.repository, state.revision,
-                        onCancel = closePreview, onSave = { value ->
-                            model.updatePreferences { it.copy(glass = it.glass.copy(transparency = value)) }
-                            closePreview()
-                        })
-                } else if (drawerHere) {
-                    GlassSurface(GlassTarget.DRAWER, Modifier.weight(1f).fillMaxWidth()) {
-                    Column(Modifier.fillMaxSize().padding(12.dp)) {
-                    val textShadow = drawerTextShadow()
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(stringResource(R.string.all_apps), Modifier.weight(1f),
-                            style = MaterialTheme.typography.headlineSmall.copy(shadow = textShadow))
-                        DrawerAction({ newDrawerFolder = true }, Modifier.testTag("newDrawerFolder"), stringResource(R.string.drawer_new_folder))
-                        DrawerAction(closeDrawer, Modifier.testTag("homeButton"), stringResource(R.string.home))
-                    }
-                    DrawerSearchField(query, { query = it }, Modifier.testTag("appSearch").focusRequester(searchFocus))
-                    DrawerCategoryBar(prefs.drawerCategories, selectedCategory, { drawerCategory = it }) { editDrawerCategories = true }
-                    if (hasWorkProfile) ProfileTabs(profileFilter) { profileFilter = it }
-                    key(query, selectedCategory) {
-                        val gridState = rememberLazyGridState()
-                        if(!state.loading && !state.failed && visible.isNotEmpty()) {
-                            Text(stringResource(R.string.apps_count, visible.size),
-                                style = MaterialTheme.typography.labelMedium.copy(shadow = textShadow))
-                        }
-                        Box(Modifier.weight(1f).fillMaxWidth().testTag("drawerViewport").pointerInput(gridState) {
-                            detectDrawerReturn(atTop = { !gridState.canScrollBackward && !gridState.isScrollInProgress },
-                                canDismiss = { drawerCanDismiss }, onDismiss = { dismissDrawer() })
-                        }) {
-                            when {
-                                state.loading -> Column {
-                                    CircularProgressIndicator()
-                                    Text(stringResource(R.string.loading), style = LocalTextStyle.current.copy(shadow = textShadow))
-                                }
-                                state.failed -> Column {
-                                    Text(stringResource(R.string.load_error), style = LocalTextStyle.current.copy(shadow = textShadow))
-                                    Button(onClick = model::refresh) { Text(stringResource(R.string.retry)) }
-                                }
-                                visible.isEmpty() && shownDrawerFolders.isEmpty() && recentRow.isEmpty() && query.isBlank() -> Text(stringResource(when {
-                                    query.isNotBlank() -> R.string.no_results
-                                    selectedCategory != null -> R.string.drawer_category_empty
-                                    else -> R.string.no_apps
-                                }), style = LocalTextStyle.current.copy(shadow = textShadow))
-                                else -> AppDrawer(visible, model.repository, state.revision, pageRegistry,
-                                    { if (!model.launchApp(it)) { model.refresh(); notify(launchError) } },
-                                    openMenu, Modifier.fillMaxSize(), gridState,
-                                    folders = shownDrawerFolders, layout = layout, appsByKey = apps,
-                                    onOpenFolder = { folderId = it.id }, recent = recentRow, showIndex = browsingAll,
-                                    footer = if (query.isNotBlank()) ({ SearchResults(query, model) }) else null)
-                            }
-                        }
-                    }
-                    }
-                    }
-                } else if (layout == null) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
-                        Text(stringResource(if (workspace.failed) R.string.layout_load_error else R.string.layout_loading))
-                        if (workspace.failed) Button(onClick = model::retryLayout) { Text(stringResource(R.string.retry)) }
-                    }
-                } else {
-                    if (placement != null) {
-                        Text(stringResource(R.string.place_hint), style = MaterialTheme.typography.bodySmall)
-                        TextButton(onClick = { placement = null }) { Text(stringResource(R.string.cancel)) }
-                    }
-                    if (drag?.moved == true) Text(stringResource(R.string.drop_hint), style = MaterialTheme.typography.bodySmall)
-                    Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (landscape && prefs.dockVisible) 8.dp else 0.dp)) {
-                    Column(Modifier.weight(1f).fillMaxHeight()) {
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth().testTag("desktopPager")
-                            .semantics { onLongClick(resourceValues.getString(R.string.desktop_options)) { desktopOptions = true; true } }
-                            .onGloballyPositioned { if(screen == pager.currentPage) pageArea = it.boundsInRoot() }) {
-                        WorkspaceGrid(visibleLayout ?: layout, page, apps, model.repository, state.revision, pageRegistry, selected, placement != null,
-                            selectSlot, launch, openMenu, Modifier.fillMaxSize(),
-                            resizingId = resizingWidget?.id, onResizeWidget = { item ->
-                                model.editLayout { LayoutEngine.resizeWidget(it, item.id, item.spanX, item.spanY, item.position) }
-                            }, onResizeDone = { resizingWidget = null })
-                    }
-                    Row(Modifier.fillMaxWidth().height(26.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                        repeat(layout.config.pages) { index ->
-                            val pageLabel = stringResource(R.string.page_number, index + 1, layout.config.pages)
-                            Box(Modifier.size(30.dp, 24.dp).testTag("page:$index")
-                                .clickable { scope.launch { pager.animateScrollToPage(pages.index(index)) } }
-                                .semantics { contentDescription = pageLabel; this.selected = index == desktopPage }, contentAlignment = Alignment.Center) {
-                                Text(if (index == desktopPage) "●" else "○", fontSize = 10.sp, lineHeight = 12.sp,
-                                    color = labelTint(com.prismglass.launcher.settings.LabelColor.AUTO, labelBackdrop),
-                                    modifier = if (index == desktopPage) Modifier.testTag("pageIndicator") else Modifier)
-                            }
-                        }
-                    }
-                    if (folderSuggestions.isNotEmpty() && placement == null) FolderSuggestionCard(folderSuggestions, layout, apps,
-                        model.repository, state.revision, model::acceptSuggestion, model::dismissSuggestion, model::acceptAllSuggestions, model::acceptSuggestions)
-                    if (prefs.dockVisible && !landscape) WorkspaceDock(layout, apps, model.repository, state.revision, pageRegistry, selected, placement != null, selectSlot, launch, openMenu, compact)
-                    }
-                    if (prefs.dockVisible && landscape) WorkspaceSideDock(layout, apps, model.repository, state.revision, pageRegistry, selected, placement != null, selectSlot, launch, openMenu)
-                    }
-                }
-                // The app shelf sits at the very bottom, below the dock. It takes over the bottom
-                // swipe strip only while a desktop swipe-up still opens the app drawer.
                 val showShelf = !drawerHere && layout != null && prefs.shelf.enabled && !landscape && placement == null
-                if (showShelf) AppShelf(shelfApps, model.repository, state.revision,
-                    shelfExpanded, { shelfExpanded = it }, launchShelf, prefs.shelf.rows, prefs.shelf.columns,
-                    labelTint(com.prismglass.launcher.settings.LabelColor.AUTO, labelBackdrop),
-                    onMenu = { app -> openMenu(ItemPayload(appKey = app.key, title = app.label)) },
-                    modifier = Modifier.onGloballyPositioned { val b = it.boundsInRoot(); shelfArea = Rect(b.left, b.top - shelfSlop, b.right, Float.MAX_VALUE) },
-                    dropActive = drag?.moved == true && drag?.payload?.appKey != null && shelfArea.contains(drag!!.point),
-                    onItemBounds = { key, bounds -> shelfItems[key] = bounds })
-                LaunchedEffect(showShelf) { if (!showShelf) shelfArea = Rect.Zero }
-                val swipeUpOpensApps = prefs.gestures[com.prismglass.launcher.settings.DesktopGesture.SWIPE_UP]?.action == com.prismglass.launcher.settings.GestureAction.APPS
+                DesktopShelfLayout(shelfExpansion, prefs.shelf.rows > 1, screen == pager.currentPage,
+                    Modifier.weight(1f).fillMaxWidth(), desktop = {
+                    if (preview && screen == pager.currentPage) {
+                        GlassDrawerPreview(state.apps.filter { it.key !in prefs.hiddenApps }, model.repository, state.revision,
+                            onCancel = closePreview, onSave = { value, corners ->
+                                model.updatePreferences { it.copy(glass = it.glass.copy(transparency = value, corners = corners)) }
+                                closePreview()
+                            })
+                    } else if (drawerHere) {
+                        GlassSurface(GlassTarget.DRAWER, Modifier.weight(1f).fillMaxWidth(), systemWallpaperBehind = prefs.systemWallpaper) {
+                        Column(Modifier.fillMaxSize().padding(12.dp)) {
+                        val textShadow = drawerTextShadow()
+                        DrawerHeader(
+                            onBack = closeDrawer,
+                            onNewFolder = { keyboard?.hide(); newDrawerFolder = true },
+                            onManageCategories = { keyboard?.hide(); editDrawerCategories = true },
+                            onLayout = { keyboard?.hide(); settingsSection = "DRAWER"; personalization = true },
+                            canCreateFolder = layout != null && !prefs.locked,
+                            reverseApps = prefs.reverseApps,
+                        )
+                        DrawerSearchField(query, { query = it }, Modifier.testTag("appSearch").focusRequester(searchFocus))
+                        if (prefs.drawerCategories.isNotEmpty()) {
+                            DrawerCategoryBar(prefs.drawerCategories, selectedCategory) { drawerCategory = it }
+                        }
+                        if (hasWorkProfile) ProfileTabs(profileFilter) { profileFilter = it }
+                        key(query, selectedCategory) {
+                            val gridState = drawerGridState
+                            if (!state.loading && !state.failed && visible.isNotEmpty() && !browsingAll) {
+                                Text(stringResource(R.string.apps_count, visible.size),
+                                    style = MaterialTheme.typography.labelMedium.copy(shadow = textShadow))
+                            }
+                            Box(Modifier.weight(1f).fillMaxWidth().testTag("drawerViewport").onGloballyPositioned { drawerArea = it.boundsInRoot() }.pointerInput(gridState) {
+                                detectDrawerReturn(atTop = { !gridState.canScrollBackward && !gridState.isScrollInProgress },
+                                    canDismiss = { drawerCanDismiss }, onDismiss = { dismissDrawer() })
+                            }) {
+                                when {
+                                    state.loading -> Column {
+                                        CircularProgressIndicator()
+                                        Text(stringResource(R.string.loading), style = LocalTextStyle.current.copy(shadow = textShadow))
+                                    }
+                                    state.failed -> Column {
+                                        Text(stringResource(R.string.load_error), style = LocalTextStyle.current.copy(shadow = textShadow))
+                                        Button(onClick = model::refresh) { Text(stringResource(R.string.retry)) }
+                                    }
+                                    visible.isEmpty() && shownDrawerFolders.isEmpty() && topRow.isEmpty() && query.isBlank() -> Text(stringResource(when {
+                                        query.isNotBlank() -> R.string.no_results
+                                        selectedCategory != null -> R.string.drawer_category_empty
+                                        else -> R.string.no_apps
+                                    }), style = LocalTextStyle.current.copy(shadow = textShadow))
+                                    else -> AppDrawer(visible, model.repository, state.revision, pageRegistry,
+                                        { if (!model.launchApp(it)) { model.refresh(); notify(launchError) } },
+                                        openMenu, Modifier.fillMaxSize(), gridState,
+                                        folders = shownDrawerFolders, layout = drawerLayout, appsByKey = apps,
+                                        onOpenFolder = { folderId = it.id }, recent = topRow, showIndex = browsingAll,
+                                        topRowLabel = if (prefs.drawerTopRow == DrawerTopRow.FREQUENT) R.string.drawer_frequent else R.string.drawer_recent,
+                                        footer = if (query.isNotBlank()) ({ SearchResults(query, model) }) else null, selectedFolder = selected)
+                                }
+                                if (drag?.moved == true && folderId == null && shownDrawerFolders.isNotEmpty()) {
+                                    Surface(Modifier.align(Alignment.BottomCenter), shape = RoundedCornerShape(12.dp)) {
+                                        Text(stringResource(R.string.drawer_drop_hint), Modifier.padding(8.dp), style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                        }
+                        }
+                        }
+                    } else if (layout == null) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
+                            Text(stringResource(if (workspace.failed) R.string.layout_load_error else R.string.layout_loading))
+                            if (workspace.failed) Button(onClick = model::retryLayout) { Text(stringResource(R.string.retry)) }
+                        }
+                    } else {
+                        if (placement != null) {
+                            Text(stringResource(R.string.place_hint), style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = { placement = null }) { Text(stringResource(R.string.cancel)) }
+                        }
+                        if (drag?.moved == true) Text(stringResource(R.string.drop_hint), style = MaterialTheme.typography.bodySmall)
+                        Row(Modifier.weight(1f).fillMaxWidth().onGloballyPositioned {
+                            if (screen == pager.currentPage) desktopArea = it.boundsInRoot()
+                        }, horizontalArrangement = Arrangement.spacedBy(if (landscape && prefs.dockVisible) 8.dp else 0.dp)) {
+                        Column(Modifier.weight(1f).fillMaxHeight()) {
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth().testTag("desktopPager")
+                                .semantics { onLongClick(resourceValues.getString(R.string.desktop_options)) { desktopOptions = true; true } }
+                                .onGloballyPositioned { if(screen == pager.currentPage) pageArea = it.boundsInRoot() }) {
+                            WorkspaceGrid(visibleLayout ?: layout, page, apps, model.repository, state.revision, pageRegistry, selected, placement != null,
+                                selectSlot, launch, openMenu, Modifier.fillMaxSize(),
+                                resizingId = resizingWidget?.id, onResizeWidget = { item ->
+                                    model.editLayout { LayoutEngine.resizeWidget(it, item.id, item.spanX, item.spanY, item.position) }
+                                }, onResizeDone = { resizingWidget = null }, onResizeOptions = { widget ->
+                                    resizingWidget = null
+                                    menu = ItemPayload(widget.id, title = widget.title)
+                                }, pet = pet)
+                        }
+                        if (prefs.dockVisible || layout.config.pages > 1) Row(Modifier.fillMaxWidth().height(26.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                            repeat(layout.config.pages) { index ->
+                                val pageLabel = stringResource(R.string.page_number, index + 1, layout.config.pages)
+                                Box(Modifier.size(30.dp, 24.dp).testTag("page:$index")
+                                    .clickable { scope.launch { pager.animateScrollToPage(pages.index(index)) } }
+                                    .semantics { contentDescription = pageLabel; this.selected = index == desktopPage }, contentAlignment = Alignment.Center) {
+                                    Text(if (index == desktopPage) "●" else "○", fontSize = 10.sp, lineHeight = 12.sp,
+                                        color = labelTint(com.prismglass.launcher.settings.LabelColor.AUTO, labelBackdrop),
+                                        modifier = if (index == desktopPage) Modifier.testTag("pageIndicator") else Modifier)
+                                }
+                            }
+                        }
+                        if (folderSuggestions.isNotEmpty() && placement == null) FolderSuggestionCard(folderSuggestions, layout, apps,
+                            model.repository, state.revision, model::acceptSuggestion, model::dismissSuggestion, model::acceptAllSuggestions, model::acceptSuggestions)
+                        if (prefs.dockVisible && !landscape) WorkspaceDock(layout, apps, model.repository, state.revision, pageRegistry, selected, placement != null, selectSlot, launch, openMenu, compact)
+                        }
+                        if (prefs.dockVisible && landscape) WorkspaceSideDock(layout, apps, model.repository, state.revision, pageRegistry, selected, placement != null, selectSlot, launch, openMenu)
+                        }
+                    }
+                }, shelf = {
+                    // The shelf sits below the dock. Desktop swipes can still open the app drawer.
+                    if (showShelf) AppShelf(shelfApps, model.repository, state.revision,
+                        shelfExpansion, launchApp, prefs.shelf.rows, prefs.shelf.columns,
+                        labelTint(com.prismglass.launcher.settings.LabelColor.AUTO, labelBackdrop),
+                        registry = pageRegistry, onMenu = openMenu,
+                        modifier = Modifier.onGloballyPositioned {
+                            if (screen == pager.currentPage) shelfArea = it.boundsInRoot()
+                        },
+                        isCurrentPage = screen == pager.currentPage,
+                        dropActive = drag?.let { it.moved && it.payload.appKey != null && shelfArea.contains(it.point) } == true)
+                })
+                LaunchedEffect(showShelf, screen == pager.currentPage) {
+                    if (!showShelf && screen == pager.currentPage) shelfArea = Rect.Zero
+                }
                 if (!drawerHere && !(showShelf && swipeUpOpensApps)) {
                     val openAppsLabel = stringResource(R.string.open_apps_gesture)
                     Box(Modifier.fillMaxWidth().height(24.dp).testTag("appDrawerGestureArea")
                         .semantics { contentDescription = openAppsLabel; onClick(openAppsLabel) { showApps = true; true }
                             onLongClick(resourceValues.getString(R.string.desktop_options)) { desktopOptions = true; true } }
                         .pointerInput(Unit) {
-                            var distance = 0f
-                            detectVerticalDragGestures(onDragStart = { distance = 0f },
-                                onDragEnd = { if (distance < -40.dp.toPx()) { query = ""; showApps = true } },
-                                onVerticalDrag = { change, amount -> change.consume(); distance += amount })
+                            detectDesktopGestures(eligible = { false }, allowVertical = { false },
+                                onGesture = { query = ""; showApps = true }, fastSwipeUp = { true })
                         }.pointerInput(Unit) { detectTapGestures(onLongPress = { desktopOptions = true }) })
                 }
             }
@@ -632,8 +756,9 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
         }
         val folder = layout?.items?.find { it.id == folderId && it.isFolder }
         if (folder != null && screen == pager.currentPage) {
-            FolderOverlay(folder, layout, apps, model.repository, state.revision, registry,
-                { folderId = null }, launch, openMenu, onBounds = { folderArea = it })
+            FolderOverlay(folder, if (folder.container == DRAWER) drawerLayout ?: layout else layout, apps, model.repository, state.revision, registry,
+                { folderId = null }, launch, openMenu, onBounds = { folderArea = it },
+                onAddApps = if (folder.container == DRAWER) ({ addingAppsToFolder = folder.id }) else null)
         }
         }
         }
@@ -676,11 +801,16 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
             sceneLeftFraction = petSceneLeft, interactive = petVisible, sceneRightFraction = petSceneRight,
             hopOrigin = if (desktopHop) hopOrigin else null, hopPageDelta = hopDelta, pagerMoving = pager.isScrollInProgress,
             desktopPage = if (onDesktop) desktopPage else null, restPage = restDesktop,
-            desktopPosition = pagerPosition - pages.firstDesktop)
+            desktopPosition = pagerPosition - pages.firstDesktop,
+            onPetTap = petTap, trackCareStats = !petSettings.talkMode &&
+                (petSettings.enabled || layout?.items?.any { PetWidgetKind.fromProvider(it.provider) != null } == true))
         val desktopBars = !showApps && onDesktop
         val darkWallpaper = desktopBars && petSettings.wallpaperEnabled && petSettings.background.isProcedural
-        LauncherSystemBars(darkWallpaper || showGame, !showHa && !showGame && !darkWallpaper &&
-            (prefs.systemWallpaper || desktopBars && petSettings.wallpaperEnabled && petPhoto != null))
+        LauncherSystemBars(
+            darkBackground = darkWallpaper || showGame,
+            systemWallpaper = prefs.systemWallpaper && !showHa,
+            photo = petPhoto.takeIf { desktopBars && petSettings.wallpaperEnabled },
+        )
         drag?.takeIf { it.moved }?.let { session ->
             Surface(Modifier.offset { IntOffset((session.point.x - previewHalf).roundToInt(), (session.point.y - previewHalf).roundToInt()) }
                 .size(76.dp).zIndex(5f), shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.primaryContainer, shadowElevation = 10.dp) {
@@ -688,6 +818,7 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
             }
         }
     }
+    CompositionLocalProvider(LocalDialogParticles provides pet.takeIf { petSettings.hasAmbientEffect }) {
     if (desktopOptions) DesktopOptions(
         onDismiss = { desktopOptions = false }, onSettings = { desktopOptions = false; personalization = true },
         onLayout = { desktopOptions = false; layoutDialog = true }, onWidgets = { desktopOptions = false; widgetPicker = true },
@@ -721,9 +852,32 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
                 personalization = false
                 preview = true
             }
-        }, initialSection = settingsSection)
-    if (widgetPicker && widgetController != null) WidgetPicker(widgetController, desktopPage, { widgetPicker = false })
+        }, initialSection = settingsSection, onDrawerFilters = {
+            personalization = false
+            settingsSection = null
+            showApps = true
+            editDrawerCategories = true
+        })
+    if (widgetPicker && widgetController != null) WidgetPicker(widgetController, desktopPage, { widgetPicker = false }) { kind, title ->
+        model.editLayout { LayoutEngine.addBuiltInWidget(it, kind.provider, title, kind.columns, kind.rows, desktopPage) }
+        widgetPicker = false
+    }
     if (layout != null) {
+        addingAppsToFolder?.let { id ->
+            var selectedKeys by remember(id) { mutableStateOf(emptySet<String>()) }
+            val members = layout.children(id).mapNotNullTo(HashSet()) { it.appKey }
+            val available = state.apps.filter { it.key !in members && it.key !in prefs.hiddenApps }
+            AppSelectionDialog(available, stringResource(R.string.folder_add_apps), { addingAppsToFolder = null },
+                selected = selectedKeys,
+                onToggle = { app -> selectedKeys = if (app.key in selectedKeys) selectedKeys - app.key else selectedKeys + app.key },
+                onAddSelected = {
+                    val chosen = available.filter { it.key in selectedKeys }
+                    addingAppsToFolder = null
+                    model.editLayout { start -> chosen.fold(start) { state, app ->
+                        LayoutEngine.addToFolder(state, ItemPayload(appKey = app.key, title = app.label), id)
+                    } }
+                })
+        }
         editingIcon?.let { payload -> payload.appKey?.let { key -> IndividualIconPicker(model, key, payload.title) { editingIcon = null } } }
         menu?.let { payload ->
             val item = layout.items.find { it.id == payload.itemId }
@@ -734,10 +888,12 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
                     { model.editLayout { LayoutEngine.resizeFolder(it, folder.id, !folder.isExpandedFolder) } }
                 },
                 expandedFolder = item?.isExpandedFolder == true,
+                onFolderAppearance = item?.takeIf { it.isFolder }?.let { folder -> { editingFolderAppearance = folder } },
                 onUninstall = apps[payload.appKey]?.takeIf { model.repository.canUninstall(it) }?.let { app -> ({ systemActions.uninstall(app) }) },
                 onIcon = { editingIcon = payload },
                 onAddToFolder = payload.appKey?.takeIf { item?.isFolder != true }?.let { { folderPicker = payload } },
-                inShelf = payload.appKey?.takeIf { item?.isFolder != true }?.let { it in prefs.shelf },
+                movingBetweenFolders = item?.container?.startsWith("folder:") == true,
+                inShelf = payload.appKey?.takeIf { prefs.shelf.enabled && item?.isFolder != true }?.let { it in prefs.shelf },
                 onToggleShelf = { payload.appKey?.let { key -> model.updatePreferences { p -> p.copy(shelf = p.shelf.toggle(key)) } } },
                 onAdd = { container -> model.add(payload, if (container == "home") pageContainer(desktopPage) else container) },
                 onMove = { placement = payload; showApps = false; folderId = null },
@@ -747,13 +903,29 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
                     else item?.let { model.removeItem(it.id) }
                 })
         }
+        editingFolderAppearance?.let { folder ->
+            FolderAppearanceDialog(folder, prefs.folderAppearances[folder.id] ?: FolderAppearance(), { editingFolderAppearance = null }) { appearance ->
+                model.updatePreferences { current ->
+                    val styles = if (appearance == FolderAppearance()) current.folderAppearances - folder.id else current.folderAppearances + (folder.id to appearance)
+                    current.copy(folderAppearances = styles)
+                }
+            }
+        }
         rename?.let { item -> NameDialog(stringResource(if (item.isFolder) R.string.folder_name else R.string.shortcut_name), item.title,
             { rename = null }, { name -> model.editLayout { LayoutEngine.rename(it, item.id, name) } }) }
         if (assistantOpen) AssistantScreen(model) { assistantOpen = false }
         if (newDrawerFolder) NameDialog(stringResource(R.string.drawer_new_folder_title), "", { newDrawerFolder = false },
             { names -> model.editLayout { LayoutEngine.addFolders(it, DRAWER, names.split(',', ';', '\n')) } }, maxLength = 1000)
-        folderPicker?.let { payload -> FolderPickerDialog(layout.items.filter { it.isFolder && !it.container.startsWith("folder:") },
-            { folderPicker = null }) { target -> folderPicker = null; model.editLayout { LayoutEngine.addToFolder(it, payload, target.id) } } }
+        folderPicker?.let { payload ->
+            val currentFolder = layout.items.find { it.id == payload.itemId }?.container?.takeIf { it.startsWith("folder:") }
+            val destinations = layout.items.filter {
+                it.isFolder && !it.container.startsWith("folder:") && folderContainer(it.id) != currentFolder
+            }
+            FolderPickerDialog(destinations, { folderPicker = null }, movingBetweenFolders = currentFolder != null) { target ->
+                folderPicker = null
+                model.editLayout { LayoutEngine.addToFolder(it, payload, target.id) }
+            }
+        }
         if (newFolder) NameDialog(stringResource(R.string.folder_name), stringResource(R.string.new_folder), { newFolder = false },
             { name -> model.editLayout { LayoutEngine.addFolder(it, pageContainer(desktopPage), name) } })
         if (layoutDialog) LayoutDialog(layout.config, { layoutDialog = false },
@@ -766,6 +938,7 @@ private fun LauncherContent(model: LauncherViewModel, homeEvent: Int, isDefault:
                     TextButton(onClick = { model.removeItem(item.id); removeFolder = null }) { Text(stringResource(R.string.remove)) }
                 }, dismissButton = { TextButton(onClick = { removeFolder = null }) { Text(stringResource(R.string.cancel)) } })
         }
+    }
     }
 }
 

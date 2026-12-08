@@ -10,6 +10,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
+import android.view.WindowManager
+import com.prismglass.launcher.pet.PetRepository
+import com.prismglass.launcher.pet.petDataStore
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import org.junit.*
@@ -37,6 +40,41 @@ class GlassUiTest {
     private fun section(name: String) {
         compose.openSettings()
         compose.onNodeWithTag("section:$name").performScrollTo().performClick()
+    }
+    @Test fun systemWallpaperBlurFollowsDrawerVisibilityAndGlassSettings() {
+        val repository = PetRepository(compose.activity.applicationContext.petDataStore)
+        val oldPet = runBlocking { repository.settings.first() }
+        val activity = compose.activity
+        val flag = WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+        val oldFlags = activity.window.attributes.flags and flag
+        val oldRadius = activity.window.attributes.blurBehindRadius
+        try {
+            runBlocking {
+                repository.update { it.copy(wallpaperEnabled = false, enabled = false) }
+                model.preferencesRepository.update { it.copy(systemWallpaper = true, glass = GlassSettings(automatic = false, mode = GlassMode.ULTRA, blur = 100)) }
+            }
+            waitPrefs { it.glass.blur == 100 }
+            compose.openDrawer()
+            target(GlassTarget.DRAWER).assertIsDisplayed()
+            if (activity.windowManager.isCrossWindowBlurEnabled) {
+                compose.waitUntil(5_000) { activity.window.attributes.flags and flag != 0 && activity.window.attributes.blurBehindRadius > 0 }
+            } else {
+                compose.onNodeWithTag("drawerWallpaperWash", useUnmergedTree = true).assertIsDisplayed()
+            }
+            runBlocking { model.preferencesRepository.update { it.copy(glass = it.glass.copy(blur = 0)) } }
+            waitPrefs { it.glass.blur == 0 }
+            compose.onNodeWithTag("drawerWallpaperWash", useUnmergedTree = true).assertDoesNotExist()
+            assertEquals(oldFlags, activity.window.attributes.flags and flag)
+            assertEquals(oldRadius, activity.window.attributes.blurBehindRadius)
+            runBlocking { model.preferencesRepository.update { it.copy(glass = it.glass.copy(blur = 80)) } }
+            waitPrefs { it.glass.blur == 80 }
+            compose.onNodeWithTag("homeButton").performClick()
+            compose.onNodeWithTag("desktopPager").assertIsDisplayed()
+            assertEquals(oldFlags, activity.window.attributes.flags and flag)
+            assertEquals(oldRadius, activity.window.attributes.blurBehindRadius)
+        } finally {
+            runBlocking { repository.update { oldPet } }
+        }
     }
     @Test fun globalOffPersistsAndRemovesEffectsFromSettingsDockDrawerSearchAndMenus() {
         val layout = model.workspace.value.layout

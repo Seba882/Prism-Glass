@@ -14,6 +14,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.prismglass.launcher.R
+import com.prismglass.launcher.settings.FolderAppearance
 import com.prismglass.launcher.workspace.*
 
 @Composable
@@ -35,24 +36,32 @@ fun ItemMenu(payload: ItemPayload, isFolder: Boolean, onDismiss: () -> Unit,
     onAddToFolder: (() -> Unit)? = null,
     onResizeFolder: (() -> Unit)? = null,
     expandedFolder: Boolean = false,
+    onFolderAppearance: (() -> Unit)? = null,
+    movingBetweenFolders: Boolean = false,
 ) {
-    val locked = LocalLauncherPreferences.current.locked
+    val prefs = LocalLauncherPreferences.current
+    val locked = prefs.locked
     GlassAlertDialog(onDismissRequest = onDismiss, title = { Text(payload.title) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             if (onUninstall != null && !isFolder) TextButton(onClick = { onUninstall(); onDismiss() }, modifier = Modifier.testTag("uninstallApp")) { Text(stringResource(R.string.uninstall_app)) }
             if(!isFolder) TextButton(onClick = { onIcon(); onDismiss() }, enabled = !locked, modifier = Modifier.testTag("changeIcon")) { Text(stringResource(R.string.change_icon)) }
             if (payload.itemId == null) {
                 TextButton(onClick = { onAdd("home"); onDismiss() }, enabled = !locked, modifier = Modifier.testTag("addHome")) { Text(stringResource(R.string.add_home)) }
-                TextButton(onClick = { onAdd(DOCK); onDismiss() }, enabled = !locked, modifier = Modifier.testTag("addDock")) { Text(stringResource(R.string.add_dock)) }
+                if (prefs.dockVisible) TextButton(onClick = { onAdd(DOCK); onDismiss() }, enabled = !locked, modifier = Modifier.testTag("addDock")) {
+                    Text(stringResource(R.string.add_dock))
+                }
             }
             if (onAddToFolder != null) TextButton(onClick = { onAddToFolder(); onDismiss() }, enabled = !locked, modifier = Modifier.testTag("addToFolder")) {
-                Text(stringResource(R.string.add_to_folder))
+                Text(stringResource(if (movingBetweenFolders) R.string.move_to_folder else R.string.add_to_folder))
             }
             if (inShelf != null) TextButton(onClick = { onToggleShelf(); onDismiss() }, modifier = Modifier.testTag("toggleShelf")) {
                 Text(stringResource(if (inShelf) R.string.shelf_remove else R.string.shelf_add))
             }
             TextButton(onClick = { onMove(); onDismiss() }, enabled = !locked, modifier = Modifier.testTag("moveItem")) { Text(stringResource(R.string.move_item)) }
             if (payload.itemId != null) {
+                if (onFolderAppearance != null) TextButton(onClick = { onFolderAppearance(); onDismiss() }, modifier = Modifier.testTag("folderAppearance")) {
+                    Text(stringResource(R.string.folder_appearance))
+                }
                 if (onResizeFolder != null) {
                     TextButton(onClick = { onResizeFolder(); onDismiss() }, enabled = !locked, modifier = Modifier.testTag("resizeFolder")) {
                         Text(stringResource(if (expandedFolder) R.string.folder_shrink else R.string.folder_expand))
@@ -63,6 +72,28 @@ fun ItemMenu(payload: ItemPayload, isFolder: Boolean, onDismiss: () -> Unit,
             }
         }
     }, confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } })
+}
+
+@Composable
+internal fun FolderAppearanceDialog(folder: LayoutItem, initial: FolderAppearance, onDismiss: () -> Unit, onSave: (FolderAppearance) -> Unit) {
+    var appearance by remember(folder.id) { mutableStateOf(initial) }
+    val defaultTransparency = LocalLauncherPreferences.current.glass.transparency
+    GlassAlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(R.string.folder_appearance)) }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            GlassSurface(com.prismglass.launcher.settings.GlassTarget.FOLDERS, Modifier.fillMaxWidth(), folderAppearance = appearance) {
+                Text(folder.title, Modifier.padding(12.dp))
+            }
+            AccentPicker(appearance.color, R.string.folder_color) { color -> appearance = appearance.copy(color = color) }
+            SettingSlider(stringResource(R.string.folder_transparency), appearance.transparency ?: defaultTransparency, 0..100, "folderTransparency") {
+                appearance = appearance.copy(transparency = it)
+            }
+            TextButton(onClick = { appearance = FolderAppearance() }, modifier = Modifier.testTag("resetFolderAppearance")) {
+                Text(stringResource(R.string.folder_appearance_reset))
+            }
+        }
+    }, confirmButton = {
+        TextButton(onClick = { onSave(appearance); onDismiss() }, modifier = Modifier.testTag("saveFolderAppearance")) { Text(stringResource(R.string.save)) }
+    }, dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } })
 }
 
 @Composable
@@ -112,9 +143,11 @@ internal fun NumberRow(label: String, value: Int, range: IntRange, key: String, 
 
 /** Folder chooser for "Add to folder…": drawer folders first (alphabetically), then desktop folders. */
 @Composable
-fun FolderPickerDialog(folders: List<LayoutItem>, onDismiss: () -> Unit, onSelect: (LayoutItem) -> Unit) {
+fun FolderPickerDialog(folders: List<LayoutItem>, onDismiss: () -> Unit, movingBetweenFolders: Boolean = false, onSelect: (LayoutItem) -> Unit) {
     val sorted = folders.sortedWith(compareBy({ it.container != DRAWER }, { it.title.lowercase() }))
-    GlassAlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(R.string.add_to_folder)) }, text = {
+    GlassAlertDialog(onDismissRequest = onDismiss, title = {
+        Text(stringResource(if (movingBetweenFolders) R.string.move_to_folder else R.string.add_to_folder))
+    }, text = {
         if (sorted.isEmpty()) Text(stringResource(R.string.no_folders))
         else Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
             sorted.forEach { folder ->

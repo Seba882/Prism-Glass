@@ -1,0 +1,6 @@
+<resources>
+    <string name="ambient_overlay_title">Effects over other apps</string>
+    <string name="ambient_overlay_hint">Android asks for permission to draw the effect over other apps. Turn it off here or from its notification.</string>
+    <string name="ambient_overlay_inactive">Choose the effect you want to see over other apps.</string>
+    <string name="ambient_overlay_stop">Stop effect</string>
+</resources>

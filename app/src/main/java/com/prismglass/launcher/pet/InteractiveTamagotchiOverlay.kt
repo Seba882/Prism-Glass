@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
@@ -38,12 +39,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
 import com.prismglass.launcher.R
 import com.prismglass.launcher.notifications.BadgeStore
 import com.prismglass.launcher.notifications.PetNotificationSources
@@ -120,14 +123,15 @@ fun Modifier.registerPlatformSurface(id: String): Modifier = composed {
 fun InteractiveWallpaperLayer(model: PetViewModel, settings: PetSettings, modifier: Modifier = Modifier) {
     if(!settings.wallpaperEnabled) return
     val frame = model.ui.collectAsStateWithLifecycle()
+    val parallax by remember(frame) { derivedStateOf { frame.value.parallax } }
+    val night by remember(frame) { derivedStateOf { frame.value.night } }
     val photo = model.photo.collectAsStateWithLifecycle()
     val terrain = remember { TerrainCache() }
     val pixelScene = remember(settings.background) {
         settings.background.takeIf { it.isPixelScene }?.let(::PixelWallpaper)
     }
     Canvas(modifier.fillMaxSize().testTag("interactiveWallpaper")) {
-        val state = frame.value
-        val tilt = state.parallax * (8.dp.toPx())
+        val tilt = parallax * (8.dp.toPx())
         if(settings.background == PetBackgroundMode.PHOTO_PARALLAX) {
             photo.value?.let { image ->
                 val factor = max(size.width / image.width, size.height / image.height) * 1.08f
@@ -135,7 +139,7 @@ fun InteractiveWallpaperLayer(model: PetViewModel, settings: PetSettings, modifi
                 drawImage(image, dstOffset = IntOffset(((size.width - width) / 2 + tilt.x).roundToInt(), ((size.height - height) / 2 + tilt.y).roundToInt()),
                     dstSize = IntSize(width, height), filterQuality = FilterQuality.Low)
             }
-            drawRect(if(state.night) Color(0xFF19172D).copy(alpha = .08f) else Color(0xFFFFDDA9).copy(alpha = .025f))
+            drawRect(if(night) Color(0xFF19172D).copy(alpha = .08f) else Color(0xFFFFDDA9).copy(alpha = .025f))
         } else if (pixelScene != null) {
             pixelScene.draw(this, tilt)
         } else {
@@ -149,7 +153,8 @@ fun InteractiveWallpaperLayer(model: PetViewModel, settings: PetSettings, modifi
 fun InteractiveTamagotchiOverlay(model: PetViewModel, tracker: GridSurfaceTracker, settings: PetSettings,
     active: Boolean, modifier: Modifier = Modifier, sceneLeftFraction: Float = 0f, interactive: Boolean = true,
     sceneRightFraction: Float = 1f, hopOrigin: Offset? = null, hopPageDelta: Float = 0f, pagerMoving: Boolean = false,
-    desktopPage: Int? = 0, restPage: Int? = null, desktopPosition: Float = 0f) {
+    desktopPage: Int? = 0, restPage: Int? = null, desktopPosition: Float = 0f, trackCareStats: Boolean = settings.enabled,
+    onPetTap: () -> Unit = model::tapPet) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val activity = LocalActivity.current
     val context = LocalContext.current
@@ -160,8 +165,34 @@ fun InteractiveTamagotchiOverlay(model: PetViewModel, tracker: GridSurfaceTracke
     val statusTop = WindowInsets.statusBars.getTop(density)
     val sensor = remember(context, activity) { SensorParallaxController(context) { activity?.display?.rotation ?: Surface.ROTATION_0 } }
     val moving by rememberUpdatedState(pagerMoving)
-    val currentDesktop by rememberUpdatedState(desktopPage)
+    val currentDesktop by rememberUpdatedState(desktopPage.takeIf { active })
+    val sceneRunning = active && settings.sceneEnabled || settings.hasAmbientEffect
+    val desktopVisible by rememberUpdatedState(active)
+    val characterActive by rememberUpdatedState(active && settings.characterEnabled)
     val favoriteDesktop by rememberUpdatedState(restPage)
+    DisposableEffect(lifecycle, model) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> model.setForeground(true)
+                Lifecycle.Event.ON_PAUSE -> model.setForeground(false)
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            model.setForeground(false)
+        }
+    }
+    LaunchedEffect(lifecycle, model, trackCareStats, settings.nightDesktop, settings.wallpaperEnabled) {
+        if (trackCareStats || settings.nightDesktop && settings.wallpaperEnabled) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            model.ui.first { it.ready }
+            while (isActive) {
+                model.refreshStats()
+                delay(1000)
+            }
+        }
+    }
     LaunchedEffect(tracker, model) {
         snapshotFlow {
             currentDesktop?.takeUnless { moving }?.let { Triple(tracker.surfaces, it, favoriteDesktop) }
@@ -169,125 +200,151 @@ fun InteractiveTamagotchiOverlay(model: PetViewModel, tracker: GridSurfaceTracke
             if (viewport != null) model.surfaces(viewport.first, viewport.second, viewport.third)
         }
     }
-    LaunchedEffect(active, settings.enabled, settings.wallpaperEnabled, settings.parallax, lifecycle, model) {
-        if(!active || !settings.sceneEnabled) {
-            model.pause(); return@LaunchedEffect
+    val listenForCare = active && settings.careEnabled
+    LaunchedEffect(listenForCare, lifecycle, model) {
+        if (listenForCare) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            model.ui.first { it.ready }
+            BadgeStore.refreshAccess(context)
+            launch { BadgeStore.petArrivals.collect { (pkg, message) ->
+                if (message || !model.settings.value.messagesOnly) model.showBubble(pkg)
+            } }
+            launch { model.powerEvents().collect { model.power(it) } }
+            launch { combine(BadgeStore.petMessages, model.settings) { messages, _ -> messages }.collect { model.messages(it) } }
         }
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            model.ui.first { it.ready }; model.resume()
+    }
+    val trackParallax = active && settings.wallpaperEnabled && settings.parallax
+    LaunchedEffect(trackParallax, lifecycle, model, sensor) {
+        if (trackParallax) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             val window = activity?.window
-            val oldRate = window?.attributes?.preferredRefreshRate
-            val oldViewRate = if(android.os.Build.VERSION.SDK_INT >= 35) renderView.requestedFrameRate else null
-            if(android.os.Build.VERSION.SDK_INT >= 35) renderView.requestedFrameRate = 120f
-            else if(window != null) window.attributes = window.attributes.apply { preferredRefreshRate = 120f }
             var systemShifted = false
-            try { coroutineScope {
-                if(settings.enabled) {
-                    BadgeStore.refreshAccess(context)
-                    launch { model.powerEvents().collect { model.power(it) } }
-                    launch { combine(BadgeStore.petMessages, model.settings) { messages, _ -> messages }.collect { model.messages(it) } }
-                }
-                if(settings.wallpaperEnabled && settings.parallax) launch {
-                    var lastOffsetTime = 0L
-                    sensor.offsets(lifecycle).collect { offset ->
-                        model.motion(offset)
-                        // No bitmap access. System wallpaper engines may ignore offsets.
-                        val now = android.os.SystemClock.uptimeMillis()
-                        if(model.photo.value == null && model.settings.value.background == PetBackgroundMode.PHOTO_PARALLAX && now - lastOffsetTime >= 50) {
-                            window?.decorView?.windowToken?.let { token ->
-                                runCatching { WallpaperManager.getInstance(context).setWallpaperOffsets(token, .5f + offset.x * .015f, .5f + offset.y * .015f) }
-                                systemShifted = true; lastOffsetTime = now
-                            }
+            try {
+                var lastOffsetTime = 0L
+                sensor.offsets(lifecycle).collect { offset ->
+                    model.motion(offset)
+                    val now = android.os.SystemClock.uptimeMillis()
+                    if(model.photo.value == null && model.settings.value.background == PetBackgroundMode.PHOTO_PARALLAX && now - lastOffsetTime >= 50) {
+                        window?.decorView?.windowToken?.let { token ->
+                            runCatching { WallpaperManager.getInstance(context).setWallpaperOffsets(token, .5f + offset.x * .015f, .5f + offset.y * .015f) }
+                            systemShifted = true; lastOffsetTime = now
                         }
                     }
                 }
-                var previous = 0L
-                while(isActive) withFrameNanos { nanos ->
-                    if(previous != 0L) model.frame(((nanos - previous) / 1e9).toFloat(), moveCharacter = !moving)
-                    previous = nanos
-                }
-            } } finally {
-                model.pause()
-                if(window != null && window.decorView.isAttachedToWindow && oldRate != null) runCatching {
-                    if(android.os.Build.VERSION.SDK_INT >= 35 && oldViewRate != null) renderView.requestedFrameRate = oldViewRate
-                    else window.attributes = window.attributes.apply { preferredRefreshRate = oldRate }
-                    if(systemShifted) WallpaperManager.getInstance(context).setWallpaperOffsets(window.decorView.windowToken, .5f, .5f)
+            } finally {
+                model.motion(Offset.Zero)
+                if(systemShifted) window?.decorView?.windowToken?.let { token ->
+                    runCatching { WallpaperManager.getInstance(context).setWallpaperOffsets(token, .5f, .5f) }
                 }
             }
         }
     }
-    if(!active || !settings.sceneEnabled) return
-    val frame = model.ui.collectAsStateWithLifecycle()
-    val haptic = LocalHapticFeedback.current
-    val shown by remember(frame) { derivedStateOf { frame.value.visible } }
-    Box(modifier.fillMaxSize().onSizeChanged { model.viewport(it.width, it.height, density.density, bottom) }) {
-        Canvas(Modifier.fillMaxSize().testTag("petScene")) {
-            clipRect(left = size.width * sceneLeftFraction.coerceIn(0f, 1f), right = size.width * sceneRightFraction.coerceIn(0f, 1f)) {
-            val state = frame.value
-            clipRect(top = if(settings.effectArea == PetEffectArea.LOWER_SCREEN) max(size.height * .45f, statusTop.toFloat()) else statusTop.toFloat(),
-                bottom = size.height - bottom) {
-            val field = model.engine.particles
-            val opacity = settings.effectOpacity
-            val unit = settings.effectSize * density.density
-            repeat(if(settings.wallpaperEnabled) field.activeCount else 0) { i ->
-                val point = Offset(field.x[i], field.y[i])
-                val shimmer = .55f + .45f * abs(sin(state.animationSeconds * settings.effectSpeed + i * 1.7f))
-                val radius = (1.3f + i % 3 * .6f) * unit
-                when(field.effect) {
-                    PetWeather.RAIN -> {
-                        val tail = point - Offset(2 * unit, (8 + i % 9) * unit)
-                        drawLine(Color(0xFF79CFFF).copy(alpha = opacity * .1f), tail, point, 3 * unit, StrokeCap.Round)
-                        drawLine(Color(0xFFC2EBFF).copy(alpha = opacity * .65f), tail, point, unit, StrokeCap.Round)
-                        if(field.splash[i] > 0) drawCircle(Color(0xFFB7EDFF).copy(alpha = opacity * field.splash[i]),
-                            (1 - field.splash[i] / .4f) * 9 * unit, Offset(field.splashX[i], field.splashY[i]), style = Stroke(unit * .6f))
+    LaunchedEffect(sceneRunning, lifecycle, model) {
+        if(!sceneRunning) { model.pause(); return@LaunchedEffect }
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            model.ui.first { it.ready }; model.resume()
+            val window = activity?.window
+            launch {
+                snapshotFlow { characterActive }.collectLatest { showCharacter ->
+                    if (!showCharacter || window == null) return@collectLatest
+                    val oldRate = window.attributes.preferredRefreshRate
+                    val oldViewRate = if(android.os.Build.VERSION.SDK_INT >= 35) renderView.requestedFrameRate else null
+                    if(android.os.Build.VERSION.SDK_INT >= 35) renderView.requestedFrameRate = 120f
+                    else window.attributes = window.attributes.apply { preferredRefreshRate = 120f }
+                    try { awaitCancellation() } finally {
+                        if(android.os.Build.VERSION.SDK_INT >= 35 && oldViewRate != null) renderView.requestedFrameRate = oldViewRate
+                        else window.attributes = window.attributes.apply { preferredRefreshRate = oldRate }
                     }
-                    PetWeather.SNOW -> {
-                        drawCircle(Color.White.copy(alpha = opacity * .08f), radius * 3, point)
-                        drawCircle(Color.White.copy(alpha = opacity * .7f), radius * .6f, point)
-                        if(i % 3 == 0) repeat(3) { arm ->
-                            val angle = arm * PI.toFloat() / 3 + state.animationSeconds * .08f
-                            val delta = Offset(cos(angle), sin(angle)) * radius
-                            drawLine(Color.White.copy(alpha = opacity * .8f), point - delta, point + delta, unit * .6f)
-                        }
-                    }
-                    PetWeather.FIREFLIES, PetWeather.SPARKLES -> {
-                        val tint = if(i % 3 == 0) Color(0xFFC2B2FF) else if(i % 3 == 1) Color(0xFF89F8E0) else Color(0xFFFFD997)
-                        drawCircle(tint.copy(alpha = opacity * shimmer * .06f), radius * 5, point)
-                        drawCircle(tint.copy(alpha = opacity * shimmer * .2f), radius * 2.2f, point)
-                        drawCircle(tint.copy(alpha = opacity * shimmer * .85f), radius * .6f, point)
-                        if(field.effect == PetWeather.SPARKLES) {
-                            drawLine(tint.copy(alpha = opacity * shimmer), point - Offset(radius * 1.8f, 0f), point + Offset(radius * 1.8f, 0f), unit * .6f)
-                            drawLine(tint.copy(alpha = opacity * shimmer), point - Offset(0f, radius * 1.8f), point + Offset(0f, radius * 1.8f), unit * .6f)
-                        }
-                    }
-                    else -> Unit
                 }
             }
-            if(state.rippleAge < .9f) state.ripple?.let { origin ->
-                val progress = state.rippleAge / .9f
-                drawCircle(Color(0xFFC4F8E2).copy(alpha = (1 - progress) * .4f), (5 + progress * 48).dp.toPx(), origin, style = Stroke(1.dp.toPx()))
-                repeat(12) { i ->
-                    val angle = i * PI.toFloat() / 6
-                    val point = origin + Offset(cos(angle), sin(angle)) * (progress * 40).dp.toPx()
-                    drawCircle(Color(0xFFA9F5ED).copy(alpha = (1 - progress) * .75f), (1 - progress * .7f) * 2.dp.toPx(), point)
+            try {
+                var previous = 0L
+                while(isActive) withFrameNanos { nanos ->
+                    if (!characterActive && previous != 0L && nanos - previous < 32_000_000L) return@withFrameNanos
+                    if(previous != 0L) model.frame(((nanos - previous) / 1e9).toFloat(), moveCharacter = characterActive && !moving, workspaceVisible = desktopVisible)
+                    previous = nanos
                 }
-            }
-            }
-            if(settings.enabled) {
-                val sleepingPage = state.sleepingDesktop
-                if (sleepingPage != null) translate(left = size.width * (sleepingPage - desktopPosition)) { drawCharacter(state) }
-                else drawCharacter(hopOrigin?.let { state.acrossDesktop(it, hopPageDelta, size.width) } ?: state)
-            }
+            } finally {
+                model.pause()
             }
         }
+    }
+    if(!sceneRunning) return
+    val painter = remember { AmbientParticlePainter() }
+    val frame = model.ui.collectAsStateWithLifecycle()
+    val care by model.careEvents.collectAsStateWithLifecycle()
+    val careProgress = rememberPetCareProgress(care)
+    val haptic = LocalHapticFeedback.current
+    val shown by remember(frame) { derivedStateOf { frame.value.visible } }
+    val sleepingHere by remember(frame, desktopPage) { derivedStateOf { frame.value.sleepingDesktop?.let { it == desktopPage } ?: true } }
+    Box(modifier.fillMaxSize().onSizeChanged { model.viewport(it.width, it.height, density.density, bottom) }) {
+        Canvas(Modifier.fillMaxSize().testTag("petScene")) {
+            val state = frame.value
+            val sceneLeft = size.width * sceneLeftFraction.coerceIn(0f, 1f)
+            val sceneRight = size.width * sceneRightFraction.coerceIn(0f, 1f)
+            clipRect(top = if(settings.effectArea == PetEffectArea.LOWER_SCREEN) max(size.height * .45f, statusTop.toFloat()) else statusTop.toFloat(),
+                bottom = size.height - bottom) {
+                if (settings.hasAmbientEffect) {
+                    painter.draw(drawContext.canvas.nativeCanvas, model.engine.particles, settings, density.density,
+                        state.animationSeconds, 1f - .7f * state.nightBlend)
+                }
+                if(active && state.rippleAge < .9f) state.ripple?.let { origin ->
+                    val progress = state.rippleAge / .9f
+                    drawCircle(Color(0xFFC4F8E2).copy(alpha = (1 - progress) * .4f), (5 + progress * 48).dp.toPx(), origin, style = Stroke(1.dp.toPx()))
+                    repeat(12) { i ->
+                        val angle = i * PI.toFloat() / 6
+                        val point = origin + Offset(cos(angle), sin(angle)) * (progress * 40).dp.toPx()
+                        drawCircle(Color(0xFFA9F5ED).copy(alpha = (1 - progress) * .75f), (1 - progress * .7f) * 2.dp.toPx(), point)
+                    }
+                }
+            }
+            if(active && settings.characterEnabled) clipRect(left = sceneLeft, right = sceneRight) {
+                val displayed = if (settings.talkMode) state.copy(notificationCount = 0,
+                    mode = if (state.mode == PetMode.COURIER) PetMode.WALKING else state.mode) else state
+                val sleepingPage = state.sleepingDesktop
+                if (sleepingPage != null) translate(left = size.width * (sleepingPage - desktopPosition)) { drawPetCareCharacter(displayed, care, careProgress.value) }
+                else drawPetCareCharacter(hopOrigin?.let { displayed.acrossDesktop(it, hopPageDelta, size.width) } ?: displayed, care, careProgress.value)
+            }
+        }
+        if (settings.careEnabled && settings.messagesEnabled && shown && interactive && !pagerMoving &&
+            sleepingHere) {
+            val source by model.bubblePackage.collectAsStateWithLifecycle()
+            val choosing by model.sourcePicker.collectAsStateWithLifecycle()
+            if (source != null || choosing) PetBubbleActions(model, settings, source, choosing, frame, statusTop)
+        }
         // Placement-phase reads move only this accessibility target, never the launcher grid.
-        if(settings.enabled && shown && interactive) Box(Modifier.offset {
+        if(settings.characterEnabled && shown && interactive) Box(Modifier.offset {
             val state = frame.value
             IntOffset((state.feet.x - with(density) { 24.dp.toPx() }).roundToInt(), (state.feet.y - state.sizePx).roundToInt())
         }.size(48.dp).testTag("petCharacter").semantics {
-            role = Role.Button; contentDescription = resources.getString(R.string.pet_pat)
-            onClick { model.pat(); haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); true }
+            role = Role.Button
+            contentDescription = resources.getString(if (settings.talkMode) R.string.pet_talk_mode else R.string.pet_pat)
+            onClick { onPetTap(); haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); true }
         })
+    }
+}
+
+internal val LocalDialogParticles = staticCompositionLocalOf<PetViewModel?> { null }
+
+/** Compose dialogs have a separate window. Draw the same particles through the dialog's background. */
+@Composable
+internal fun DialogParticles(modifier: Modifier, opacity: Float) {
+    val model = LocalDialogParticles.current ?: return
+    if (opacity <= 0f) return
+    val root = LocalActivity.current?.window?.decorView ?: return
+    val painter = remember { AmbientParticlePainter() }
+    val settings by model.settings.collectAsStateWithLifecycle()
+    val frame = model.ui.collectAsStateWithLifecycle()
+    var origin by remember { mutableStateOf(Offset.Unspecified) }
+    Canvas(modifier.testTag("dialogParticles").onGloballyPositioned {
+        val location = IntArray(2)
+        root.getLocationOnScreen(location)
+        origin = it.localToScreen(Offset.Zero) - Offset(location[0].toFloat(), location[1].toFloat())
+    }) {
+        val state = frame.value
+        if (!origin.isSpecified) return@Canvas
+        translate(-origin.x, -origin.y) {
+            painter.draw(drawContext.canvas.nativeCanvas, model.engine.particles, settings, density, state.animationSeconds,
+                opacity * (1f - .7f * state.nightBlend))
+        }
     }
 }
 
@@ -484,6 +541,11 @@ fun PetControls(model: PetViewModel) {
     val sourceNames = currentSources.map { pkg -> appState.apps.firstOrNull { it.component.packageName == pkg }?.label ?: pkg }.sorted().joinToString(", ")
     var messagePicker by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(stringResource(R.string.pet_talk_mode), Modifier.weight(1f))
+        Switch(settings.talkMode, model::setTalkMode, Modifier.testTag("petTalkMode"))
+    }
+    if (settings.talkMode) Text(stringResource(R.string.pet_talk_hint), style = MaterialTheme.typography.bodySmall)
+    if (!settings.talkMode) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(stringResource(R.string.pet_enable)); Switch(settings.enabled, { value -> model.configure { it.copy(enabled = value) } }, Modifier.testTag("petEnabled"))
     }
     Text(stringResource(R.string.pet_appearance), style = MaterialTheme.typography.titleMedium)
@@ -506,10 +568,15 @@ fun PetControls(model: PetViewModel) {
         RadioButton(settings.motion == motion, null)
         Text(stringResource(when(motion) { PetMotion.CALM -> R.string.pet_calm; PetMotion.NORMAL -> R.string.pet_normal_motion; PetMotion.FAST_HOPS -> R.string.pet_fast_hops }))
     } }
+    if (settings.talkMode) return
     PetRestPlaceControl(launcher, model, settings.restPlace)
     Text(stringResource(R.string.pet_sleep_schedule), style = MaterialTheme.typography.titleMedium)
     PetSleepTime(R.string.pet_sleep_at, settings.sleepAt, "petSleepAt") { value ->
         model.configure { it.copy(sleepAt = value) }
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.night_desktop), Modifier.weight(1f))
+        Switch(settings.nightDesktop, { value -> model.configure { it.copy(nightDesktop = value) } })
     }
     PetSleepTime(R.string.pet_wake_at, settings.wakeAt, "petWakeAt") { value ->
         model.configure { it.copy(wakeAt = value) }
@@ -523,6 +590,9 @@ fun PetControls(model: PetViewModel) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(R.string.pet_messages_enable), Modifier.weight(1f))
         Switch(settings.messagesEnabled, { checked -> model.configure { it.copy(messagesEnabled = checked) } }, Modifier.testTag("petMessagesEnabled"))
+    }
+    if (settings.messagesEnabled) BubbleDurationControl(settings.customBubbleSeconds) { seconds ->
+        model.configure { it.copy(customBubbleSeconds = seconds) }
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(R.string.pet_messages_only), Modifier.weight(1f))
@@ -605,7 +675,7 @@ private fun PetRestPlaceControl(launcher: LauncherViewModel, model: PetViewModel
     }
 }
 
-private fun PetSettings.activeMessagePackages(sources: PetNotificationSources): Set<String> {
+internal fun PetSettings.activeMessagePackages(sources: PetNotificationSources): Set<String> {
     if(!messagesEnabled) return emptySet()
     val matching = if(messagesOnly) sources.messages else sources.all
     return matching.keys.filterTo(mutableSetOf()) { allMessageApps || it in messageApps }
@@ -691,14 +761,17 @@ private fun PetMessageAppPicker(model: PetViewModel, onDismiss: () -> Unit) {
 fun WallpaperEffectControls(model: PetViewModel) {
     val settings by model.settings.collectAsStateWithLifecycle()
     val error by model.error.collectAsStateWithLifecycle()
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { it?.let(model::choosePhoto) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) model.choosePhoto(uri, enableWallpaper = true)
+    }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(stringResource(R.string.pet_wallpaper_enable))
         Switch(settings.wallpaperEnabled, { value -> model.configure { it.copy(wallpaperEnabled = value) } }, Modifier.testTag("wallpaperEffectsEnabled"))
     }
+    AmbientOverlayControl(settings.weather.resolved.takeIf { settings.hasAmbientEffect })
     Text(stringResource(R.string.pet_photo_explanation), style = MaterialTheme.typography.bodySmall)
     PetBackgroundMode.entries.forEach { mode ->
-        TextButton(onClick = { model.configure { it.copy(background = mode) } }, modifier = Modifier.testTag("petBackground:${mode.name}")) {
+        TextButton(onClick = { model.configure { it.copy(background = mode, wallpaperEnabled = true) } }, modifier = Modifier.testTag("petBackground:${mode.name}")) {
             RadioButton(settings.background == mode, null)
             if (mode.isProcedural) {
                 val pixelPreview = remember(mode) { mode.takeIf { it.isPixelScene }?.let(::PixelWallpaper) }
@@ -724,6 +797,21 @@ fun WallpaperEffectControls(model: PetViewModel) {
         Text(stringResource(R.string.pet_parallax)); Switch(settings.parallax, { value -> model.configure { it.copy(parallax = value) } }, Modifier.testTag("petParallax"))
     }
     Text(stringResource(R.string.pet_particles))
+    PetWeather.entries.forEach { weather ->
+        TextButton(onClick = {
+            model.configure { it.copy(weather = weather, wallpaperEnabled = it.wallpaperEnabled || weather != PetWeather.NONE) }
+        }, modifier = Modifier.testTag("petWeather:${weather.name}")) {
+            RadioButton(settings.weather == weather, null)
+            Text(stringResource(when (weather) {
+                PetWeather.AUTO -> R.string.pet_auto_weather
+                PetWeather.NONE -> R.string.pet_none_weather
+                PetWeather.SNOW -> R.string.pet_snow
+                PetWeather.RAIN -> R.string.pet_rain
+                PetWeather.FIREFLIES -> R.string.pet_fireflies
+                PetWeather.SPARKLES -> R.string.pet_sparkles
+            }))
+        }
+    }
     PetEffectArea.entries.forEach { area -> TextButton(onClick = { model.configure { it.copy(effectArea = area) } }, modifier = Modifier.testTag("petEffectArea:${area.name}")) {
         RadioButton(settings.effectArea == area, null)
         Text(stringResource(if(area == PetEffectArea.FULL_SCREEN) R.string.pet_full_screen else R.string.pet_lower_screen))
@@ -736,11 +824,5 @@ fun WallpaperEffectControls(model: PetViewModel) {
         value -> model.configure { it.copy(effectSize = value / 100f) } }
     SettingSlider(stringResource(R.string.pet_effect_opacity), (settings.effectOpacity * 100).roundToInt(), 15..100, "petOpacity") {
         value -> model.configure { it.copy(effectOpacity = value / 100f) } }
-    PetWeather.entries.forEach { weather -> TextButton(onClick = { model.configure { it.copy(weather = weather) } }, modifier = Modifier.testTag("petWeather:${weather.name}")) {
-        RadioButton(settings.weather == weather, null)
-        Text(stringResource(when(weather) { PetWeather.AUTO -> R.string.pet_auto_weather; PetWeather.NONE -> R.string.pet_none_weather
-            PetWeather.SNOW -> R.string.pet_snow; PetWeather.RAIN -> R.string.pet_rain; PetWeather.FIREFLIES -> R.string.pet_fireflies
-            PetWeather.SPARKLES -> R.string.pet_sparkles }))
-    } }
-    if(error != null) Text(error!!, color = MaterialTheme.colorScheme.error)
+    error?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
 }

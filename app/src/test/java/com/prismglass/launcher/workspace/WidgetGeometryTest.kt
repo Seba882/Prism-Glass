@@ -1,9 +1,19 @@
 package com.prismglass.launcher.workspace
 
+import com.prismglass.launcher.ui.widgetSpanRange
 import org.junit.Assert.*
 import org.junit.Test
 
 class WidgetGeometryTest {
+    @Test fun resizeRangeUsesUsableContentAndIgnoresInvalidProviderMaximum() {
+        assertEquals(1..6, widgetSpanRange(defaultSize = 160, minResize = 70, maxResize = 100,
+            padding = 20f, cell = 100f, cells = 6, current = 2))
+        assertEquals(2..4, widgetSpanRange(defaultSize = 160, minResize = 180, maxResize = 385,
+            padding = 20f, cell = 100f, cells = 6, current = 2))
+        assertEquals(2..5, widgetSpanRange(defaultSize = 160, minResize = 0, maxResize = 385,
+            padding = 20f, cell = 100f, cells = 6, current = 5))
+    }
+
     private fun state(): LayoutState = LayoutEngine.addWidget(LayoutState(), 10, "test/Provider", "Widget", 2, 2, 0)
     private fun rejected(block: () -> Unit) { try { block(); fail("Collision must reject the operation") } catch (_: LayoutRejected) {} }
     @Test fun widgetOccupiesRectangleAndFirstFreeSkipsEveryCoveredCell() {

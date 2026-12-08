@@ -39,7 +39,8 @@ class LayoutMigrationTest {
             db.execSQL("INSERT INTO layout_items(id,layoutId,title,appKey,container,position) VALUES('dock',0,'Telefon','0:pkg/Phone','dock',2)")
             db.version = 1
         }
-        val upgraded = Room.databaseBuilder(context, LayoutDatabase::class.java, name).addMigrations(LayoutDatabase.MIGRATION_1_2).build()
+        val upgraded = Room.databaseBuilder(context, LayoutDatabase::class.java, name)
+            .addMigrations(LayoutDatabase.MIGRATION_1_2, LayoutDatabase.MIGRATION_2_3).build()
         try {
             // Opening through Room runs the real migration and built-in schema validation.
             val items = upgraded.layout().items()
@@ -51,6 +52,7 @@ class LayoutMigrationTest {
             assertTrue(items.single { it.id == "folder" }.isFolder)
             assertEquals(2, items.single { it.id == "dock" }.position)
             assertEquals(2, upgraded.layout().config()!!.pages)
+            assertEquals(0, upgraded.layout().config()!!.drawerCategoryRevision)
         } finally { upgraded.close(); context.deleteDatabase(name) }
     }
 }

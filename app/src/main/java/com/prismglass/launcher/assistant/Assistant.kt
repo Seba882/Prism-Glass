@@ -7,7 +7,6 @@ import com.prismglass.launcher.ai.AiException
 import com.prismglass.launcher.ai.AiProtocol
 import com.prismglass.launcher.ai.GeminiClassifier
 import com.prismglass.launcher.ai.SecretStore
-import com.prismglass.launcher.ha.HaConnection
 import com.prismglass.launcher.ha.HaSettings
 import com.prismglass.launcher.ha.HaUrls
 
@@ -41,9 +40,8 @@ object GeminiChat {
 /** Home Assistant Assist: POST /api/conversation/process with a long-lived access token. */
 object HaConversation {
     /** Same address rules as the HA panel: https for remote, http only for private LAN hosts. */
-    fun url(settings: HaSettings): URL? {
-        val remote = settings.connection == HaConnection.REMOTE
-        val base = HaUrls.endpoint(if (remote) settings.remoteUrl else settings.localUrl, remote) ?: return null
+    fun url(settings: HaSettings, ssid: String? = null): URL? {
+        val base = HaUrls.base(settings, ssid) ?: return null
         return URL(base.toASCIIString().trimEnd('/') + "/api/conversation/process")
     }
     fun body(text: String, conversationId: String?, agentId: String): JSONObject = JSONObject()
@@ -64,7 +62,7 @@ class AssistantClient(private val secrets: SecretStore) {
     fun reset() { haConversationId = null }
 
     suspend fun reply(history: List<ChatMessage>, settings: AssistantSettings, ha: HaSettings,
-        endpoint: String, model: String): String = when (settings.backend) {
+        endpoint: String, model: String, haSsid: String? = null): String = when (settings.backend) {
         AssistantBackend.GEMINI -> {
             val key = secrets.apiKey()?.takeIf { it.isNotBlank() } ?: throw AiException(AiException.Reason.NO_KEY)
             val url = URL(GeminiClassifier.requestUrl(endpoint, model).toString())
@@ -73,7 +71,7 @@ class AssistantClient(private val secrets: SecretStore) {
         }
         AssistantBackend.HOME_ASSISTANT -> {
             val token = secrets.get(SecretStore.HA_TOKEN)?.takeIf { it.isNotBlank() } ?: throw AiException(AiException.Reason.NO_KEY)
-            val url = HaConversation.url(ha) ?: throw AiException(AiException.Reason.INSECURE_URL)
+            val url = HaConversation.url(ha, haSsid) ?: throw AiException(AiException.Reason.INSECURE_URL)
             val text = history.last { it.fromUser }.text
             val response = GeminiClassifier.request(url, mapOf("Authorization" to "Bearer $token"),
                 HaConversation.body(text, haConversationId, settings.haAgentId).toString())

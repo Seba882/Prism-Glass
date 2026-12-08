@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
@@ -36,6 +37,7 @@ import com.prismglass.launcher.settings.*
 import com.prismglass.launcher.ha.HaSettings
 import com.prismglass.launcher.notifications.BadgeStore
 import com.prismglass.launcher.openDesktopOptions
+import com.prismglass.launcher.openDrawer
 import com.prismglass.launcher.workspace.*
 import java.io.File
 import java.util.UUID
@@ -78,13 +80,13 @@ class PetPersistenceTest {
                 appearance = PetAppearance.PIXEL_FOX, motion = PetMotion.FAST_HOPS, effectArea = PetEffectArea.LOWER_SCREEN,
                 effectIntensity = .9f, effectSpeed = 1.7f, effectSize = 1.3f, effectOpacity = .8f,
                 allMessageApps = false, messageApps = setOf("chat.one", "chat.two"), messagesOnly = false,
-                restPlace = petRestItem("calendar"), sleepAt = 21 * 60 + 45, wakeAt = 7 * 60 + 15)
+                customBubbleSeconds = 12, restPlace = petRestItem("calendar"), sleepAt = 21 * 60 + 45, wakeAt = 7 * 60 + 15)
             repository.update { config }
             val advanced = repository.resume(3_601_000)
             repository.save(PetStats(1f, 1f, 1f, 500))
             job.cancelAndJoin(); job = SupervisorJob(); repository = repo()
             assertEquals(advanced, repository.resume(3_601_000))
-            assertEquals(88f, advanced.energy, .001f)
+            assertEquals(100f, advanced.energy, .001f)
             assertEquals(config, repository.settings.first())
             assertEquals(before, PreferencesRepository(context.launcherDataStore).data.first())
         } finally { job.cancelAndJoin(); directory.deleteRecursively() }
@@ -184,10 +186,125 @@ class PetUiTest {
         repeat(300) { compose.mainClock.advanceTimeByFrame(); Thread.sleep(8); if(condition()) return }
         assertTrue("Condition after advancing pet frames: running=${pet.running}, mode=${pet.ui.value.mode}, lifecycle=${compose.activity.lifecycle.currentState}, notification=${BadgeStore.notificationSequence.value}", condition())
     }
+    private fun visibleSetting(tag: String): SemanticsNodeInteraction {
+        val viewport = compose.onNodeWithTag("settingsContent")
+        val item = compose.onNodeWithTag(tag)
+        repeat(12) {
+            val bounds = viewport.fetchSemanticsNode().boundsInRoot
+            val node = item.fetchSemanticsNode()
+            val center = node.positionInRoot.y + node.size.height / 2f
+            if (center > bounds.top && center < bounds.bottom) return item.assertIsDisplayed()
+            val distance = (center - bounds.center.y).coerceIn(-bounds.height * .8f, bounds.height * .8f)
+            viewport.performSemanticsAction(SemanticsActions.ScrollBy) { scroll -> scroll(0f, distance) }
+            compose.mainClock.advanceTimeBy(500)
+        }
+        throw AssertionError("Setting $tag did not scroll into view")
+    }
     private fun enable(mode: PetBackgroundMode = PetBackgroundMode.CYBER_LANDSCAPE) {
         compose.mainClock.autoAdvance = false
         runBlocking { repository.update { it.copy(enabled = true, wallpaperEnabled = true, background = mode, weather = PetWeather.NONE) } }
         framesUntil { pet.running && pet.frameCount > 1 && pet.ui.value.visible && pet.ui.value.platformId?.startsWith("dock") == true }
+    }
+
+    @Test fun snowKeepsFallingOverTheDrawerFolderAndSettings() {
+        enable()
+        val folder = LayoutItem("winter", title = "Zima", container = DRAWER, position = 0)
+        runBlocking {
+            model.layoutRepository.edit { it.copy(items = it.items + folder) }
+            repository.update { it.copy(weather = PetWeather.SNOW) }
+        }
+        framesUntil { pet.engine.particles.effect == PetWeather.SNOW && model.workspace.value.layout?.items?.contains(folder) == true }
+        compose.openDrawer()
+        framesUntil { pet.powerRegistrations == 0 }
+        fun assertSnowMoves() {
+            compose.onNodeWithTag("petScene").assertIsDisplayed()
+            compose.onNodeWithTag("petCharacter").assertDoesNotExist()
+            val before = pet.engine.particles.y.copyOf()
+            compose.mainClock.advanceTimeBy(240)
+            assertFalse(before.contentEquals(pet.engine.particles.y))
+        }
+        compose.onNodeWithTag("appSearch").assertIsDisplayed()
+        assertSnowMoves()
+        compose.onNodeWithTag("drawerFolder:winter").performClick()
+        compose.mainClock.advanceTimeBy(120)
+        compose.onNodeWithTag("folderAddApps").assertExists()
+        assertSnowMoves()
+        compose.onNodeWithTag("folderClose").performClick()
+        compose.mainClock.advanceTimeBy(120)
+        compose.onNodeWithTag("drawerMore").performClick()
+        compose.mainClock.advanceTimeBy(240)
+        compose.onNodeWithTag("drawerLayoutSettings").performClick()
+        compose.mainClock.advanceTimeBy(240)
+        compose.onNodeWithTag("dialogParticles", useUnmergedTree = true).assertIsDisplayed()
+        assertSnowMoves()
+        assertEquals(0, pet.powerRegistrations)
+    }
+
+    @Test fun rainFirefliesAndSparklesAnimateFromSettingsToTheDrawerWithoutAPet() {
+        compose.mainClock.autoAdvance = false
+        fun assertAnimated(tag: String) {
+            val surface = compose.onNodeWithTag(tag, useUnmergedTree = true)
+            surface.assertIsDisplayed()
+            val before = surface.captureToImage().asAndroidBitmap()
+            compose.mainClock.advanceTimeBy(350)
+            val after = surface.captureToImage().asAndroidBitmap()
+            assertFalse("Expected moving ${pet.settings.value.weather} pixels on $tag", before.sameAs(after))
+            assertEquals(0, pet.powerRegistrations)
+            compose.onNodeWithTag("petCharacter").assertDoesNotExist()
+        }
+        for (weather in listOf(PetWeather.RAIN, PetWeather.FIREFLIES, PetWeather.SPARKLES)) {
+            compose.openDesktopOptions()
+            compose.mainClock.advanceTimeBy(300)
+            compose.onNodeWithTag("desktopSettings").performClick()
+            compose.mainClock.advanceTimeBy(300)
+            visibleSetting("section:WALLPAPER").performClick()
+            compose.mainClock.advanceTimeBy(300)
+            visibleSetting("petWeather:${weather.name}").performClick()
+            framesUntil { pet.settings.value.wallpaperEnabled && pet.engine.particles.effect == weather }
+            assertAnimated("dialogParticles")
+            compose.onNodeWithTag("closePersonalization").performClick()
+            compose.mainClock.advanceTimeBy(300)
+            assertAnimated("petScene")
+            compose.openDrawer()
+            compose.mainClock.advanceTimeBy(300)
+            compose.onNodeWithTag("appSearch").assertIsDisplayed()
+            assertAnimated("petScene")
+            compose.onNodeWithTag("homeButton").performClick()
+            compose.mainClock.advanceTimeBy(300)
+        }
+    }
+
+    @Test fun drawerBlurSoftensTheActualLauncherWallpaper() {
+        val hidden = model.state.value.apps.mapTo(HashSet()) { it.key }
+        runBlocking {
+            model.preferencesRepository.update { it.copy(systemWallpaper = true, hiddenApps = hidden,
+                glass = GlassSettings(mode = GlassMode.ULTRA, automatic = false, blur = 0, transparency = 100, reflections = 0, animation = 0)) }
+            repository.update { it.copy(wallpaperEnabled = true, background = PetBackgroundMode.NEON_CITY,
+                weather = PetWeather.NONE, parallax = false) }
+        }
+        compose.mainClock.autoAdvance = false
+        framesUntil { model.preferences.value.hiddenApps == hidden && pet.settings.value.wallpaperEnabled && pet.running }
+        compose.openDrawer()
+        framesUntil { !pet.running }
+        compose.mainClock.autoAdvance = true
+        fun edgeContrast(): Double {
+            val pixels = compose.onNodeWithTag("drawerViewport").captureToImage().toPixelMap()
+            var total = 0.0
+            for (y in pixels.height / 4 until pixels.height * 3 / 4 step 4) {
+                for (x in pixels.width / 8 until pixels.width * 7 / 8 step 4) {
+                    val a = pixels[x, y]
+                    val b = pixels[x + 3, y + 3]
+                    total += kotlin.math.abs(a.red - b.red) + kotlin.math.abs(a.green - b.green) + kotlin.math.abs(a.blue - b.blue)
+                }
+            }
+            return total
+        }
+        val sharp = edgeContrast()
+        runBlocking { model.preferencesRepository.update { it.copy(glass = it.glass.copy(blur = 100)) } }
+        compose.waitUntil(10_000) { model.preferences.value.glass.blur == 100 }
+        val blurred = edgeContrast()
+        assertTrue("Expected visible wallpaper detail and softer edges in the drawer ($sharp → $blurred)",
+            sharp > 1.0 && blurred < sharp * .7)
     }
     @Test fun particlesKeepAnimatingDuringHeldDesktopSwipeAndReverse() {
         enable()
@@ -282,17 +399,18 @@ class PetUiTest {
         runBlocking { repository.update { it.copy(weather = PetWeather.FIREFLIES) } }
         framesUntil { pet.engine.particles.effect == PetWeather.FIREFLIES }
         val stored = model.workspace.value.layout
-        compose.openDesktopOptions(); framesUntil { !pet.running }
-        compose.mainClock.autoAdvance = true
+        compose.openDesktopOptions(); framesUntil { pet.running && pet.powerRegistrations == 0 }
+        compose.mainClock.advanceTimeBy(300)
         compose.onNodeWithTag("desktopSettings").performClick()
-        compose.onNodeWithTag("section:PET").performScrollTo().performClick()
-        compose.onNodeWithTag("petEnabled").performScrollTo().performClick()
-        compose.waitUntil(10000) { !pet.settings.value.enabled }
+        compose.mainClock.advanceTimeBy(300)
+        visibleSetting("section:PET").performClick()
+        compose.mainClock.advanceTimeBy(300)
+        visibleSetting("petEnabled").performClick()
+        framesUntil { !pet.settings.value.enabled }
         assertTrue(pet.settings.value.wallpaperEnabled)
         compose.onNodeWithTag("closePersonalization").assertIsDisplayed()
-        compose.mainClock.autoAdvance = false
         compose.onNodeWithTag("closePersonalization").performClick()
-        compose.mainClock.autoAdvance = false
+        compose.mainClock.advanceTimeBy(300)
         framesUntil { pet.running }
         compose.onNodeWithTag("interactiveWallpaper").assertExists()
         compose.onNodeWithTag("petScene").assertExists()
@@ -304,17 +422,18 @@ class PetUiTest {
         assertTrue(pet.frameCount > before)
         runBlocking { repository.update { it.copy(enabled = true) } }
         framesUntil { pet.powerRegistrations == 1 }
-        compose.openDesktopOptions(); framesUntil { !pet.running }
-        compose.mainClock.autoAdvance = true
+        compose.openDesktopOptions(); framesUntil { pet.running && pet.powerRegistrations == 0 }
+        compose.mainClock.advanceTimeBy(300)
         compose.onNodeWithTag("desktopSettings").performClick()
-        compose.onNodeWithTag("section:WALLPAPER").performScrollTo().performClick()
-        compose.onNodeWithTag("wallpaperEffectsEnabled").performScrollTo().performClick()
-        compose.waitUntil(10000) { !pet.settings.value.wallpaperEnabled }
+        compose.mainClock.advanceTimeBy(300)
+        visibleSetting("section:WALLPAPER").performClick()
+        compose.mainClock.advanceTimeBy(300)
+        visibleSetting("wallpaperEffectsEnabled").performClick()
+        framesUntil { !pet.settings.value.wallpaperEnabled }
         assertTrue(pet.settings.value.enabled)
         compose.onNodeWithTag("closePersonalization").assertIsDisplayed()
-        compose.mainClock.autoAdvance = false
         compose.onNodeWithTag("closePersonalization").performClick()
-        compose.mainClock.autoAdvance = false
+        compose.mainClock.advanceTimeBy(300)
         framesUntil { pet.running && pet.powerRegistrations == 1 && pet.engine.particles.effect == PetWeather.NONE }
         compose.onNodeWithTag("interactiveWallpaper").assertDoesNotExist()
         compose.onNodeWithTag("petCharacter").assertExists()
@@ -418,6 +537,140 @@ class PetUiTest {
         compose.onNodeWithTag("appSearch").assertIsDisplayed()
         assertEquals(saved, model.workspace.value.layout)
     }
+    @Test fun cardStatsAdvanceWithoutAnyAnimationLoop() {
+        runBlocking {
+            repository.update { it.copy(enabled = false, wallpaperEnabled = false, sleepAt = 0, wakeAt = 0) }
+            val card = com.prismglass.launcher.ui.PetWidgetKind.CARD
+            model.layoutRepository.edit { LayoutEngine.addBuiltInWidget(it, card.provider, "Karta testowa", 3, 2, 0) }
+        }
+        compose.waitUntil(10000) { model.workspace.value.layout!!.items.any { it.title == "Karta testowa" } }
+        compose.onNodeWithTag("petCare:card").assertIsDisplayed()
+        compose.runOnIdle {
+            pet.engine.restore(PetStats(90f, 80f, 90f, System.currentTimeMillis() - 180_000L, fullness = 90f))
+        }
+        compose.waitUntil(8000) {
+            val stats = pet.ui.value.stats
+            stats.energy in 88.75f..89.01f && stats.fullness in 87f..88.01f && stats.cleanliness in 88f..88.51f
+        }
+        assertFalse(pet.running)
+        compose.onNodeWithTag("petMeter:energy").assert(hasContentDescription("Energia 89%"))
+    }
+
+    @Test fun energyFallsWithScreenOnInAnotherAppAndRecoversWithScreenOff() {
+        runBlocking { repository.update { it.copy(sleepAt = 0, wakeAt = 0) } }
+        compose.waitUntil(8000) { pet.settings.value.sleepAt == 0 && pet.settings.value.wakeAt == 0 }
+        val launcher = compose.activity
+        val power = launcher.getSystemService(android.os.PowerManager::class.java)
+        fun awaitEnergy(expected: ClosedFloatingPointRange<Float>, phase: String) {
+            val result = runBlocking { withTimeoutOrNull(12_000) { pet.ui.first { it.stats.energy in expected } } }
+            assertNotNull("$phase: expected $expected, measured ${pet.ui.value.stats.energy}", result)
+        }
+        try {
+            shell("am start -W -a android.settings.SETTINGS")
+            instrumentation.runOnMainSync {
+                assertFalse(launcher.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+                val now = System.currentTimeMillis()
+                pet.engine.restore(PetStats(90f, 80f, 90f, now - 180_000L, fullness = 90f))
+            }
+            shell("input keyevent KEYCODE_SLEEP")
+            awaitEnergy(88.75f..89.01f, "Screen on with Android Settings in front")
+            assertFalse(power.isInteractive)
+            // Let Android finish blanking the display before sending the opposite key event.
+            Thread.sleep(1500)
+            instrumentation.runOnMainSync {
+                val now = System.currentTimeMillis()
+                pet.engine.restore(PetStats(89f, 80f, 90f, now - 180_000L, fullness = 90f))
+            }
+            shell("input keyevent KEYCODE_WAKEUP")
+            awaitEnergy(89.99f..90.25f, "Screen off")
+            assertFalse(pet.running)
+        } finally {
+            shell("input keyevent KEYCODE_WAKEUP")
+            shell("wm dismiss-keyguard")
+            shell("input keyevent KEYCODE_BACK")
+        }
+    }
+
+    @Test fun launcherSettingsSwitchBetweenPolishAndEnglish() {
+        compose.openDesktopOptions()
+        compose.onNodeWithTag("desktopSettings").performClick()
+        compose.onNodeWithTag("section:LANGUAGE").performClick()
+        compose.onNodeWithText("Język aplikacji").assertIsDisplayed()
+        try {
+            compose.onNodeWithTag("language:en").performClick()
+            compose.waitUntil(8000) { compose.onAllNodesWithText("App language").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("settingsBack").performClick()
+            compose.onNodeWithText("Launcher settings").assertIsDisplayed()
+            compose.onNodeWithTag("section:LANGUAGE").performClick()
+            compose.onNodeWithTag("language:pl").performClick()
+            compose.waitUntil(8000) { compose.onAllNodesWithText("Język aplikacji").fetchSemanticsNodes().isNotEmpty() }
+        } finally {
+            compose.activityRule.scenario.onActivity { it.changeLauncherLanguage(com.prismglass.launcher.LauncherLanguage.POLISH) }
+        }
+    }
+
+    @Test fun careWidgetsShareStatsAndRoomCanBecomeFavorite() {
+        compose.runOnIdle {
+            pet.engine.restore(pet.ui.value.stats.copy(fullness = 20f, cleanliness = 10f, happiness = 50f))
+            pet.refreshRest()
+        }
+        for (kind in listOf("quick", "card", "room")) {
+            compose.openDesktopOptions()
+            compose.onNodeWithTag("desktopWidgets").performClick()
+            compose.onNodeWithTag("petWidgetGroup").performClick()
+            compose.onNodeWithTag("widgetProviders").performScrollToNode(hasTestTag("addPetWidget:$kind"))
+            compose.onNodeWithTag("addPetWidget:$kind").performClick()
+            compose.waitUntil(10000) { model.workspace.value.layout!!.items.any { it.provider?.endsWith(".pet.$kind") == true } }
+            compose.onNodeWithTag("petCare:$kind").assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(com.prismglass.launcher.ui.GlassActiveKey, true))
+        }
+        shell("screencap -p /sdcard/violet-pet-widgets-027.png")
+        compose.openDesktopOptions()
+        compose.onNodeWithTag("desktopSettings").performClick()
+        compose.onNodeWithTag("section:GLASS").performScrollTo().performClick()
+        compose.onNodeWithTag("glassTarget:PET_WIDGETS").performScrollTo().performClick()
+        compose.waitUntil(5000) { model.preferences.value.glass.disabledTargets == setOf(GlassTarget.PET_WIDGETS) }
+        compose.onNodeWithTag("closePersonalization").performClick()
+        for (kind in listOf("quick", "card", "room")) {
+            compose.onNodeWithTag("petCare:$kind")
+                .assert(SemanticsMatcher.expectValue(com.prismglass.launcher.ui.GlassActiveKey, false))
+        }
+        fun action(kind: String, label: Int) = compose.onNode(
+            hasContentDescription(compose.activity.getString(label)) and hasAnyAncestor(hasTestTag("petCare:$kind")))
+        action("quick", com.prismglass.launcher.R.string.pet_widget_feed).performClick()
+        assertTrue(pet.ui.value.stats.fullness > 50f)
+        assertEquals(PetCareAction.FEED, pet.careEvents.value?.action)
+        compose.onNodeWithTag("petMeter:fullness").assert(hasContentDescription("Sytość ${kotlin.math.round(pet.ui.value.stats.fullness).toInt()}%"))
+        action("card", com.prismglass.launcher.R.string.pet_widget_clean).performClick()
+        assertTrue(pet.ui.value.stats.cleanliness > 99f)
+        assertEquals(PetCareAction.CLEAN, pet.careEvents.value?.action)
+        action("room", com.prismglass.launcher.R.string.pet_widget_play).performClick()
+        assertTrue(pet.ui.value.stats.happiness > 50f)
+        assertEquals(PetCareAction.PLAY, pet.careEvents.value?.action)
+        action("room", com.prismglass.launcher.R.string.pet_widget_rest).performClick()
+        val room = model.workspace.value.layout!!.items.single { it.provider?.endsWith(".pet.room") == true }
+        compose.waitUntil(5000) { pet.settings.value.restPlace == petRestItem(room.id) }
+        val card = model.workspace.value.layout!!.items.single { it.provider?.endsWith(".pet.card") == true }
+        val oldHeight = compose.onNodeWithTag("petCare:card").fetchSemanticsNode().boundsInRoot.height
+        compose.onNodeWithTag("widget:${card.id}").performSemanticsAction(SemanticsActions.OnLongClick) { it() }
+        compose.onNodeWithTag("resizeWidget").assertIsEnabled().performClick()
+        val launcher = compose.onNodeWithTag("launcherRoot")
+        val frame = compose.onNodeWithTag("widgetResizeFrame").fetchSemanticsNode().boundsInRoot
+        val right = compose.onNodeWithTag("resizeHandle:RIGHT").fetchSemanticsNode().boundsInRoot.center
+        launcher.performTouchInput { swipe(right, right + Offset(frame.width / card.spanX, 0f), 400) }
+        compose.waitUntil(5000) { model.workspace.value.layout!!.items.any { it.id == card.id && it.spanX == 4 } }
+        val bottom = compose.onNodeWithTag("resizeHandle:BOTTOM").fetchSemanticsNode().boundsInRoot.center
+        launcher.performTouchInput { swipe(bottom, bottom - Offset(0f, frame.height / card.spanY), 400) }
+        compose.onNodeWithTag("widgetResizeDone").performClick()
+        compose.waitUntil(5000) { model.workspace.value.layout!!.items.any { it.id == card.id && it.spanX == 4 && it.spanY == 1 } }
+        val newHeight = compose.onNodeWithTag("petCare:card").fetchSemanticsNode().boundsInRoot.height
+        assertTrue("A one-row card should be visibly shorter", newHeight < oldHeight)
+        compose.onNodeWithTag("petMeter:fullness").assertIsDisplayed()
+        compose.activityRule.scenario.recreate()
+        compose.onNodeWithTag("petCare:room").assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(com.prismglass.launcher.ui.GlassActiveKey, false))
+    }
+
     @Test fun petMovesOnScreenWhilePhoneCharges() {
         enable()
         runBlocking { repository.update { it.copy(sleepAt = 0, wakeAt = 0, motion = PetMotion.FAST_HOPS) } }
@@ -549,7 +802,6 @@ class PetUiTest {
         for((key, value) in listOf("petIntensity" to 90f, "petSpeed" to 140f, "petEffectSize" to 140f, "petOpacity" to 80f)) {
             compose.onNodeWithTag(key).performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(value) }
         }
-        compose.onNodeWithTag("petWeather:SPARKLES").performScrollTo().performClick()
         compose.onNodeWithTag("settingsBack").performClick()
         compose.onNodeWithTag("section:PET").performScrollTo().performClick()
         compose.onNodeWithTag("petMessageAll").performScrollTo().performClick()
@@ -561,7 +813,11 @@ class PetUiTest {
         compose.onNodeWithTag("petMessagePickerClose").performClick()
         compose.waitUntil(10000) { !pet.settings.value.allMessageApps && "com.prismglass.launcher.test" in pet.settings.value.messageApps }
         compose.waitUntil(10000) { pet.settings.value.let { it.appearance == PetAppearance.HOME_ROBOT && it.effectIntensity == .9f && it.effectOpacity == .8f && it.effectSpeed == 1.4f && it.effectSize == 1.4f } }
+        compose.onNodeWithTag("settingsBack").performClick()
+        compose.onNodeWithTag("section:WALLPAPER").performScrollTo().performClick()
         compose.mainClock.autoAdvance = false
+        visibleSetting("petWeather:SPARKLES").performClick()
+        framesUntil { pet.settings.value.weather == PetWeather.SPARKLES }
         compose.onNodeWithTag("closePersonalization").performClick()
         framesUntil { pet.running && pet.ui.value.appearance == PetAppearance.HOME_ROBOT && pet.engine.particles.effect == PetWeather.SPARKLES }
         assertTrue(pet.engine.particles.y.take(pet.engine.particles.activeCount).any { it < compose.activity.window.decorView.height * .45f })
@@ -662,11 +918,38 @@ class PetUiTest {
             framesUntil { pet.ui.value.notificationCount == 0 }
         } finally { fixture(true); if(!granted) shell("cmd notification disallow_listener $component") }
     }
+    @Test fun bubbleOpensOriginalNotificationActivity() {
+        enable()
+        val pkg = "com.prismglass.launcher.test"
+        val component = "com.prismglass.launcher/com.prismglass.launcher.notifications.BadgeListener"
+        val granted = BadgeStore.hasAccess(instrumentation.targetContext)
+        fun post(cancel: Boolean) {
+            instrumentation.targetContext.contentResolver.call(Uri.parse("content://$pkg.notifications"), "update", null,
+                android.os.Bundle().apply { putInt("id", 987); putBoolean("openable", true); putBoolean("cancel", cancel) })
+        }
+        try {
+            runBlocking { repository.update { it.copy(customBubbleSeconds = 60) } }
+            shell("cmd notification allow_listener $component")
+            framesUntil { BadgeStore.connected.value }
+            shell("pm grant $pkg android.permission.POST_NOTIFICATIONS")
+            post(false)
+            framesUntil { pet.bubblePackage.value == pkg }
+            compose.onNodeWithTag("petOpenBubble").performClick()
+            compose.waitUntil(10000) {
+                instrumentation.targetContext.contentResolver.call(Uri.parse("content://$pkg.notifications"), "opened", null, null)
+                    ?.getString("uri") == "violet-test://message/987"
+            }
+        } finally {
+            post(true)
+            if (!granted) shell("cmd notification disallow_listener $component")
+        }
+    }
+
     @Test fun finalGroupedMessageClearsEnvelopeWith64SelectedAppsAndCanBeReposted() {
         enable()
         val pkg = "com.prismglass.launcher.test"
         val sources = (1..63).map { "example.source$it" }.toSet() + pkg
-        runBlocking { repository.update { it.copy(allMessageApps = false, messageApps = sources, messagesOnly = true) } }
+        runBlocking { repository.update { it.copy(allMessageApps = false, messageApps = sources, messagesOnly = true, customBubbleSeconds = 2) } }
         val component = "com.prismglass.launcher/com.prismglass.launcher.notifications.BadgeListener"
         val granted = BadgeStore.hasAccess(instrumentation.targetContext)
         fun fixture(id: Int, cancel: Boolean = false, summary: Boolean = false) {
@@ -692,6 +975,10 @@ class PetUiTest {
             listOf(941, 944, 945, 943).forEach { fixture(it, cancel = true) }
             framesUntil { pet.ui.value.notificationCount == 0 }
             fixture(944)
+            framesUntil { pet.bubblePackage.value == pkg }
+            framesUntil { pet.bubblePackage.value == null }
+            compose.runOnUiThread { pet.pat() }
+            framesUntil { pet.bubblePackage.value == pkg }
             framesUntil { pet.ui.value.notificationCount == 3 && pet.ui.value.mode == PetMode.COURIER }
             fixture(945)
             framesUntil { pet.ui.value.notificationCount == 6 && pet.ui.value.mode == PetMode.COURIER }
@@ -733,12 +1020,12 @@ class PetUiTest {
             assertFalse(bars.isAppearanceLightNavigationBars)
         }
     }
-    private fun assertStatusBars(lightIcons: Boolean) {
+    private fun assertStatusBars(lightIcons: Boolean, lightNavigationIcons: Boolean = lightIcons) {
         compose.runOnUiThread {
             val view = compose.activity.window.decorView
             val bars = androidx.core.view.WindowCompat.getInsetsController(compose.activity.window, view)
             assertEquals(!lightIcons, bars.isAppearanceLightStatusBars)
-            assertEquals(!lightIcons, bars.isAppearanceLightNavigationBars)
+            assertEquals(!lightNavigationIcons, bars.isAppearanceLightNavigationBars)
             assertTrue("Status bar must remain visible", androidx.core.view.ViewCompat.getRootWindowInsets(view)!!
                 .isVisible(androidx.core.view.WindowInsetsCompat.Type.statusBars()))
         }
@@ -788,34 +1075,49 @@ class PetUiTest {
         repeat(12) { compose.mainClock.advanceTimeByFrame(); Thread.sleep(8) }
         assertStatusBars(true)
     }
-    @Test fun photoStatusContrastFollowsPhotoRemovalAndSystemWallpaper() {
+    @Test fun statusIconsFollowPhotoAndSystemWallpaperWithoutADarkOverlay() {
         runBlocking { model.preferencesRepository.update { it.copy(systemWallpaper = false, theme = ThemeMode.LIGHT) } }
         enable(PetBackgroundMode.PHOTO_PARALLAX)
         compose.runOnUiThread { pet.choosePhoto(Uri.parse("content://com.prismglass.launcher.test.petphoto/photo.png")) }
         framesUntil { pet.photo.value != null }
-        repeat(12) { compose.mainClock.advanceTimeByFrame(); Thread.sleep(8) }
-        compose.onNodeWithTag("statusBarContrast").assertIsDisplayed()
-        assertStatusBars(true)
-        shell("screencap -p /sdcard/prism-status-photo.png")
+        var darkPhotoIcons = false
+        framesUntil {
+            compose.runOnUiThread {
+                val view = compose.activity.window.decorView
+                darkPhotoIcons = androidx.core.view.WindowCompat
+                    .getInsetsController(compose.activity.window, view).isAppearanceLightStatusBars
+            }
+            darkPhotoIcons
+        }
+        assertStatusBars(lightIcons = false, lightNavigationIcons = true)
+        val photoScreen = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+        try {
+            assertTrue(android.graphics.Color.red(photoScreen.getPixel(photoScreen.width / 4, 20)) > 180)
+        } finally {
+            photoScreen.recycle()
+        }
         compose.runOnUiThread { pet.systemPhoto() }
         framesUntil { pet.photo.value == null }
         repeat(12) { compose.mainClock.advanceTimeByFrame(); Thread.sleep(8) }
-        compose.onNodeWithTag("statusBarContrast").assertDoesNotExist()
         assertStatusBars(false)
         runBlocking { model.preferencesRepository.update { it.copy(systemWallpaper = true) } }
         framesUntil { model.preferences.value.systemWallpaper }
         repeat(12) { compose.mainClock.advanceTimeByFrame(); Thread.sleep(8) }
-        compose.onNodeWithTag("statusBarContrast").assertIsDisplayed()
-        assertStatusBars(true)
+        val wallpaper = android.app.WallpaperManager.getInstance(compose.activity)
+            .getWallpaperColors(android.app.WallpaperManager.FLAG_SYSTEM)
+        val darkStatusIcons = (wallpaper?.colorHints ?: 0) and android.app.WallpaperColors.HINT_SUPPORTS_DARK_TEXT != 0
+        assertStatusBars(lightIcons = !darkStatusIcons, lightNavigationIcons = true)
     }
     @Test fun selectedPhotoLoadsThroughContentResolverAndSettingsSwitchBothModes() {
-        enable(PetBackgroundMode.PHOTO_PARALLAX)
-        compose.runOnUiThread { pet.choosePhoto(Uri.parse("content://com.prismglass.launcher.test.petphoto/photo.png")) }
-        framesUntil { pet.photo.value != null }
+        compose.mainClock.autoAdvance = false
+        runBlocking { repository.update { it.copy(enabled = true, weather = PetWeather.NONE) } }
+        compose.runOnUiThread { pet.choosePhoto(Uri.parse("content://com.prismglass.launcher.test.petphoto/photo.png"), enableWallpaper = true) }
+        framesUntil { pet.photo.value != null && pet.settings.value.wallpaperEnabled && pet.running }
+        assertEquals(PetBackgroundMode.PHOTO_PARALLAX, pet.settings.value.background)
         assertTrue(pet.photo.value!!.width <= 2048 && pet.photo.value!!.height <= 2048)
         shell("screencap -p /sdcard/prism-pet-photo.png")
         compose.openDesktopOptions()
-        framesUntil { !pet.running }
+        framesUntil { !pet.running && pet.powerRegistrations == 0 }
         compose.mainClock.autoAdvance = true
         compose.onNodeWithTag("desktopSettings").performClick()
         compose.onNodeWithTag("section:WALLPAPER").performScrollTo().performClick()
@@ -839,8 +1141,8 @@ class PetUiTest {
 
     @Test fun pixelWallpapersCanBeSelectedIndependentlyAndRenderDifferentScenes() {
         compose.mainClock.autoAdvance = false
-        runBlocking { repository.update { it.copy(wallpaperEnabled = true, parallax = false, weather = PetWeather.NONE) } }
-        framesUntil { pet.settings.value.wallpaperEnabled && pet.running }
+        runBlocking { repository.update { it.copy(wallpaperEnabled = false, parallax = false, weather = PetWeather.NONE) } }
+        framesUntil { !pet.settings.value.wallpaperEnabled && !pet.running }
         val before = model.workspace.value.layout
         val colors = listOf(PetBackgroundMode.PIXEL_FOREST, PetBackgroundMode.NEON_CITY).map { mode ->
             compose.openDesktopOptions()
@@ -849,7 +1151,7 @@ class PetUiTest {
             compose.onNodeWithTag("desktopSettings").performClick()
             compose.onNodeWithTag("section:WALLPAPER").performScrollTo().performClick()
             compose.onNodeWithTag("petBackground:${mode.name}").performScrollTo().performClick()
-            compose.waitUntil(10_000) { pet.settings.value.background == mode }
+            compose.waitUntil(10_000) { pet.settings.value.background == mode && pet.settings.value.wallpaperEnabled }
             compose.mainClock.autoAdvance = false
             compose.onNodeWithTag("closePersonalization").performClick()
             framesUntil { pet.running }

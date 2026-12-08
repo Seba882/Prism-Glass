@@ -24,7 +24,7 @@ object LayoutEngine {
         container.startsWith("folder:") -> {
             val folder = state.items.find { it.id == container.removePrefix("folder:") } ?: reject()
             if (!folder.isFolder || folder.container.startsWith("folder:")) reject()
-            64
+            if (folder.container == DRAWER) MAX_DRAWER_FOLDER_APPS else MAX_DESKTOP_FOLDER_APPS
         }
         else -> reject()
     }
@@ -106,6 +106,12 @@ object LayoutEngine {
         return base.copy(items = base.items + placed).also(::validate)
     }
 
+    internal fun addBuiltInWidget(state: LayoutState, provider: String, title: String, spanX: Int, spanY: Int, page: Int): LayoutState {
+        val item = LayoutItem(UUID.randomUUID().toString(), title = title, container = pageContainer(page),
+            position = 0, provider = provider, spanX = spanX, spanY = spanY)
+        return state.copy(items = state.items + firstRectangle(state, item, item.container)).also(::validate)
+    }
+
     /** Live resize from the desktop frame; dragging the left/top edge also moves the widget's origin [position]. */
     fun resizeWidget(state: LayoutState, id: String, spanX: Int, spanY: Int, position: Int? = null): LayoutState {
         val widget = state.items.find { it.id == id && it.isWidget } ?: reject()
@@ -128,12 +134,87 @@ object LayoutEngine {
             .fold(state) { next, title -> addFolder(next, container, title) }
     }
 
+    /** Fill the preset drawer folders without changing any existing shortcut or folder membership. */
+    internal fun categorizeDrawerApps(state: LayoutState, titles: List<String>, appsByCategory: Map<String, List<ItemPayload>>,
+        renamedTitles: Map<String, String> = emptyMap()): LayoutState {
+        val existing = state.items.filter { it.container == DRAWER && it.isFolder }
+        val existingTitles = existing.mapTo(HashSet()) { it.title.lowercase() }
+        val renamed = renamedTitles.mapNotNull { (former, title) ->
+            val folder = existing.firstOrNull { it.title.equals(former, ignoreCase = true) }
+            if (folder == null || !existingTitles.add(title.lowercase())) null else folder.id to title
+        }.toMap()
+        val updated = if (renamed.isEmpty()) state else state.copy(items = state.items.map { item ->
+            renamed[item.id]?.let { item.copy(title = it) } ?: item
+        })
+        val available = MAX_DRAWER_FOLDERS - existing.size
+        val missing = titles.filterNot { it.lowercase() in existingTitles }.take(available.coerceAtLeast(0))
+        val seeded = if (missing.isEmpty()) updated else addFolders(updated, DRAWER, missing)
+        val folders = seeded.items.filter { it.container == DRAWER && it.isFolder }
+        val children = folders.associate { folderContainer(it.id) to seeded.children(it.id) }
+        val assigned = children.values.flatten().mapNotNullTo(HashSet()) { it.appKey }
+        val additions = mutableListOf<LayoutItem>()
+        for ((name, candidates) in appsByCategory) {
+            val folder = folders.firstOrNull { it.title.equals(name, ignoreCase = true) } ?: continue
+            val container = folderContainer(folder.id)
+            val used = children.getValue(container).mapTo(HashSet()) { it.position }
+            val free = (0 until MAX_DRAWER_FOLDER_APPS).asSequence().filterNot { it in used }.iterator()
+            for (app in candidates) {
+                val key = app.appKey ?: continue
+                if (key in assigned) continue
+                if (!free.hasNext()) break
+                assigned += key
+                additions += LayoutItem(UUID.randomUUID().toString(), title = app.title.take(48), appKey = key,
+                    container = container, position = free.next())
+            }
+        }
+        return if (additions.isEmpty()) seeded else seeded.copy(items = seeded.items + additions).also(::validate)
+    }
+
+    /** Only reclassify an app still in its old preset folder. Save the revision in the same transaction. */
+    internal fun correctDrawerCategories(state: LayoutState, revision: Int, corrections: Map<String, Pair<String, String>>): LayoutState {
+        if (state.config.drawerCategoryRevision >= revision) return state
+        val revised = state.copy(config = state.config.copy(drawerCategoryRevision = revision))
+        if (corrections.isEmpty()) return revised
+        val folders = state.items.filter { it.container == DRAWER && it.isFolder }
+        val containers = folders.mapTo(HashSet()) { folderContainer(it.id) }
+        val uniqueFolders = folders.groupBy { it.title.lowercase() }.mapValues { (_, matches) ->
+            matches.singleOrNull()?.let { folderContainer(it.id) }
+        }
+        val assignments = state.items.filter { it.container in containers && it.appKey != null }
+        val memberships = assignments.groupingBy { it.appKey }.eachCount()
+        val positions = assignments.groupBy { it.container }.mapValuesTo(HashMap()) { (_, items) ->
+            items.mapTo(HashSet()) { it.position }
+        }
+        val moved = mutableMapOf<String, LayoutItem>()
+        val sources = mutableSetOf<String>()
+        for (item in assignments) {
+            val (former, next) = corrections[item.appKey] ?: continue
+            if (memberships[item.appKey] != 1 || uniqueFolders[former.lowercase()] != item.container) continue
+            val destination = uniqueFolders[next.lowercase()] ?: continue
+            if (destination == item.container) continue
+            val used = positions.getOrPut(destination) { HashSet() }
+            val free = (0 until MAX_DRAWER_FOLDER_APPS).firstOrNull { it !in used } ?: continue
+            used += free
+            positions.getValue(item.container).remove(item.position)
+            sources += item.container
+            moved[item.id] = item.copy(container = destination, position = free)
+        }
+        if (moved.isEmpty()) return revised
+        return compactFolders(revised.copy(items = revised.items.map { moved[it.id] ?: it }), sources).also(::validate)
+    }
+
     /** Manual "add to folder": adds the app unless that folder already contains it; layout items are moved. */
     fun addToFolder(state: LayoutState, payload: ItemPayload, folderId: String): LayoutState {
         val folder = state.items.find { it.id == folderId } ?: reject()
         if (!folder.isFolder || folder.container.startsWith("folder:")) reject()
+        val target = folderContainer(folderId)
         if (payload.itemId == null && state.children(folderId).any { it.appKey == payload.appKey }) return state
-        return place(state, payload, firstFree(state, folderContainer(folderId)), merge = false)
+        // A drawer assignment is separate from a pinned shortcut on the home screen.
+        val source = if (payload.itemId == null && folder.container == DRAWER) {
+            val containers = state.items.filter { it.container == DRAWER && it.isFolder }.mapTo(HashSet()) { folderContainer(it.id) }
+            state.items.firstOrNull { it.appKey == payload.appKey && it.container in containers }?.id
+        } else payload.itemId
+        return place(state, payload.copy(itemId = source), firstFree(state, target), merge = false)
     }
 
     fun resizeFolder(state: LayoutState, id: String, expanded: Boolean): LayoutState {
@@ -162,6 +243,12 @@ object LayoutEngine {
     ), setOfNotNull(state.items.find { it.id == id }?.container)).also(::validate)
 
     private fun appPackage(key: String?) = key?.substringAfter(':')?.substringBefore('/')
+
+    internal fun relinkAppKeys(state: LayoutState, replacements: Map<String, String>): LayoutState {
+        if (replacements.isEmpty()) return state
+        val items = state.items.map { item -> replacements[item.appKey]?.let { item.copy(appKey = it) } ?: item }
+        return if (items == state.items) state else state.copy(items = items)
+    }
 
     fun addNewApp(state: LayoutState, appKey: String, title: String): LayoutState {
         if (state.items.any { appPackage(it.appKey) == appPackage(appKey) }) return state
@@ -193,6 +280,8 @@ object LayoutEngine {
 
     private const val MAX_PAGES = 10
     const val MAX_DRAWER_FOLDERS = 64
+    const val MAX_DESKTOP_FOLDER_APPS = 64
+    const val MAX_DRAWER_FOLDER_APPS = 1024
 
     fun addPage(state: LayoutState): LayoutState {
         if (state.config.pages >= MAX_PAGES) reject(LayoutRejected.Reason.LIMIT)

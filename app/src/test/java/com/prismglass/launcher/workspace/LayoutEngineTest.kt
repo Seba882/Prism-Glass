@@ -1,9 +1,34 @@
 package com.prismglass.launcher.workspace
 
+import com.prismglass.launcher.apps.replacementAppKeys
 import org.junit.Assert.*
 import org.junit.Test
 
 class LayoutEngineTest {
+    @Test fun updatingAnAppKeepsItsFolderEvenIfItsLaunchActivityChanges() {
+        val old = "0:com.example.app/.OldActivity"
+        val current = "0:com.example.app/.NewActivity"
+        val folder = LayoutItem("manual", title = "Moje", container = DRAWER, position = 0)
+        val item = LayoutItem("manual-app", title = "Moja nazwa", appKey = old, container = folderContainer(folder.id), position = 0)
+        val layout = LayoutState(items = listOf(folder, item))
+        assertSame(layout, LayoutEngine.relinkAppKeys(layout, replacementAppKeys(setOf(old), setOf(old))))
+        val relinked = LayoutEngine.relinkAppKeys(layout, replacementAppKeys(setOf(old), setOf(current)))
+        assertEquals(item.copy(appKey = current), relinked.children(folder.id).single())
+        assertSame(relinked, LayoutEngine.addNewApp(relinked, current, "Nowa nazwa"))
+        assertEquals(listOf(item.copy(appKey = current)), relinked.items.filterNot { it.isFolder })
+    }
+
+    @Test fun appUpdatesNeverRelinkAcrossProfilesOrGuessBetweenMultipleLaunchActivities() {
+        val old = "10:com.example.app/.Old"
+        val new = "10:com.example.app/.New"
+        val personal = "0:com.example.app/.New"
+        assertTrue(replacementAppKeys(setOf(old), setOf(personal)).isEmpty())
+        assertTrue(replacementAppKeys(setOf(old), setOf(new, "10:com.example.app/.Other", personal)).isEmpty())
+        assertTrue(replacementAppKeys(setOf(old), setOf(old, new, personal)).isEmpty())
+        assertTrue(replacementAppKeys(setOf(old, "10:com.example.app/.Different"), setOf(new, personal)).isEmpty())
+        assertEquals(mapOf(old to new), replacementAppKeys(setOf(old, "legacy"), setOf(new, personal)))
+    }
+
     @Test fun enlargedFolderReservesFourCellsAndKeepsChildrenWhenMovedOrShrunk() {
         val folder = LayoutItem("folder", title = "Folder", container = pageContainer(0), position = 3)
         val child = app("child", 0, folderContainer(folder.id))

@@ -7,6 +7,8 @@ import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.PowerManager
+import com.prismglass.launcher.R
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
@@ -31,6 +33,7 @@ val Context.petDataStore by preferencesDataStore("interactive_pet")
 class PetRepository(private val store: DataStore<Preferences>) {
     companion object {
         private val enabled = booleanPreferencesKey("enabled")
+        private val talkMode = booleanPreferencesKey("talk_mode")
         private val wallpaperEnabled = booleanPreferencesKey("wallpaper_enabled")
         private val background = stringPreferencesKey("background")
         private val weather = stringPreferencesKey("weather")
@@ -45,6 +48,8 @@ class PetRepository(private val store: DataStore<Preferences>) {
         private val speed = floatPreferencesKey("effect_speed")
         private val size = floatPreferencesKey("effect_size")
         private val opacity = floatPreferencesKey("effect_opacity")
+        private val nightDesktop = booleanPreferencesKey("night_desktop")
+        private val bubbleSeconds = intPreferencesKey("bubble_seconds")
         private val messagesEnabled = booleanPreferencesKey("messages_enabled")
         private val allMessageApps = booleanPreferencesKey("all_message_apps")
         private val messageApps = stringSetPreferencesKey("message_apps")
@@ -53,14 +58,17 @@ class PetRepository(private val store: DataStore<Preferences>) {
         private val recovering = booleanPreferencesKey("recovering")
         private val happiness = floatPreferencesKey("happiness")
         private val cleanliness = floatPreferencesKey("cleanliness")
+        private val fullness = floatPreferencesKey("fullness")
         private val updated = longPreferencesKey("updated")
         private inline fun <reified T : Enum<T>> enum(value: String?, default: T) = enumValues<T>().find { it.name == value } ?: default
         private fun stats(p: Preferences, now: Long) = PetStats(p[energy]?.takeIf(Float::isFinite)?.coerceIn(0f, 100f) ?: 80f,
             p[happiness]?.takeIf(Float::isFinite)?.coerceIn(0f, 100f) ?: 80f,
-            p[cleanliness]?.takeIf(Float::isFinite)?.coerceIn(0f, 100f) ?: 100f, p[updated] ?: now, p[recovering] ?: false)
+            p[cleanliness]?.takeIf(Float::isFinite)?.coerceIn(0f, 100f) ?: 100f, p[updated] ?: now, p[recovering] ?: false,
+            p[fullness]?.takeIf(Float::isFinite)?.coerceIn(0f, 100f) ?: 80f)
         private fun put(p: MutablePreferences, stats: PetStats) {
             p[energy] = stats.energy; p[happiness] = stats.happiness; p[cleanliness] = stats.cleanliness; p[updated] = stats.lastUpdatedTimestamp
             p[recovering] = stats.recovering
+            p[fullness] = stats.fullness
         }
         private fun configuration(p: Preferences) = PetSettings(p[enabled] ?: false, enum(p[background], PetBackgroundMode.PHOTO_PARALLAX),
             enum(p[weather], PetWeather.AUTO), p[parallax] ?: true, enum(p[appearance], PetAppearance.PIXEL_CAT),
@@ -68,15 +76,20 @@ class PetRepository(private val store: DataStore<Preferences>) {
             p[speed] ?: 1f, p[size] ?: 1f, p[opacity] ?: .6f, p[messagesEnabled] ?: true,
             p[allMessageApps] ?: true, p[messageApps] ?: emptySet(), p[messagesOnly] ?: true,
             p[wallpaperEnabled] ?: p[enabled] ?: false, p[restPlace], p[sleepAt] ?: DEFAULT_SLEEP_AT,
-            p[wakeAt] ?: DEFAULT_WAKE_AT).normalized()
+            p[wakeAt] ?: DEFAULT_WAKE_AT, p[bubbleSeconds], p[nightDesktop] ?: false, p[talkMode] ?: false).normalized()
     }
     val settings = store.data.map(::configuration)
     suspend fun update(change: (PetSettings) -> PetSettings) { store.edit { p ->
-        val next = change(configuration(p)).normalized()
+        val previous = configuration(p)
+        val next = change(previous).normalized()
+        p[talkMode] = next.talkMode
+        if (previous.talkMode != next.talkMode) p[updated] = System.currentTimeMillis()
         p[enabled] = next.enabled; p[background] = next.background.name; p[weather] = next.weather.name; p[parallax] = next.parallax
         p[wallpaperEnabled] = next.wallpaperEnabled
         p[appearance] = next.appearance.name; p[motion] = next.motion.name; p[effectArea] = next.effectArea.name
         p[intensity] = next.effectIntensity; p[speed] = next.effectSpeed; p[size] = next.effectSize; p[opacity] = next.effectOpacity
+        p[nightDesktop] = next.nightDesktop
+        if (next.customBubbleSeconds == null) p.remove(bubbleSeconds) else p[bubbleSeconds] = next.customBubbleSeconds
         p[messagesEnabled] = next.messagesEnabled; p[allMessageApps] = next.allMessageApps; p[messageApps] = next.messageApps
         p[messagesOnly] = next.messagesOnly
         if(next.restPlace == null) p.remove(restPlace) else p[restPlace] = next.restPlace
@@ -84,7 +97,11 @@ class PetRepository(private val store: DataStore<Preferences>) {
     } }
     suspend fun resume(now: Long): PetStats {
         var result = PetStats(lastUpdatedTimestamp = now)
-        store.edit { p -> result = stats(p, now).advance(now, away = true); put(p, result) }
+        store.edit { p ->
+            val saved = stats(p, now)
+            result = if (p[talkMode] == true) saved.copy(lastUpdatedTimestamp = now) else saved.advance(now, away = true)
+            put(p, result)
+        }
         return result
     }
     suspend fun save(value: PetStats) { store.edit { p -> if(value.lastUpdatedTimestamp >= (p[updated] ?: 0L)) put(p, value) } }
@@ -118,7 +135,8 @@ class PetEngine(seed: Int = 19) {
     private var lowerEffectTop = 0f
     private var power = PowerState()
     private var scheduledSleep = false
-    private val shouldSleep get() = scheduledSleep || !power.plugged && (power.percent <= 12 || state.stats.needsRest)
+    private val shouldSleep get() = !options.talkMode &&
+        (scheduledSleep || !power.plugged && (power.percent <= 12 || state.stats.needsRest))
     private val restingMode get() = if (!scheduledSleep && state.notificationCount > 0) PetMode.COURIER else PetMode.SLEEPING
     private var desktopPage = 0
     private var favoriteDesktop: Int? = null
@@ -294,6 +312,11 @@ class PetEngine(seed: Int = 19) {
             happiness = (stats.happiness + 3).coerceAtMost(100f)))
     }
     fun clean(now: Long) { pat(now); state = state.copy(stats = state.stats.copy(cleanliness = 100f)) }
+    fun feed(now: Long) {
+        advanceStats(now)
+        val stats = state.stats
+        state = state.copy(stats = stats.copy(fullness = (stats.fullness + 35f).coerceAtMost(100f)))
+    }
     fun notification() { notifications(1) }
     fun notifications(count: Int) { state = state.copy(notificationCount = count.coerceIn(0, 999)) }
     fun environment(value: PowerState, night: Boolean, sleep: Boolean = night) {
@@ -301,8 +324,9 @@ class PetEngine(seed: Int = 19) {
     }
     fun advanceStats(now: Long) { state = state.copy(stats = state.stats.advance(now, power.plugged, shouldSleep)) }
     fun restWhileAway(now: Long) { state = state.copy(stats = state.stats.advance(now, away = true)) }
-    fun tick(seconds: Float, weather: PetWeather, parallax: Offset, settings: PetSettings = PetSettings(), moveCharacter: Boolean = true) {
-        if(options.restPlace != settings.restPlace) {
+    fun tick(seconds: Float, weather: PetWeather, parallax: Offset, settings: PetSettings = PetSettings(),
+        moveCharacter: Boolean = true, workspaceVisible: Boolean = true) {
+        if(options.restPlace != settings.restPlace || options.talkMode != settings.talkMode) {
             sleepSpot = null
             roamSeconds = 0f
             restSeconds = 0f
@@ -312,12 +336,14 @@ class PetEngine(seed: Int = 19) {
         val delta = seconds.takeIf { it.isFinite() }?.coerceIn(0f, .1f) ?: 0f
         accumulator = if (moveCharacter) accumulator + delta else 0f
         while(accumulator >= 1f / 120f) { step(1f / 120f); accumulator -= 1f / 120f }
-        val effective = if(weather == PetWeather.AUTO) PetWeather.FIREFLIES else weather
         val area = if(settings.effectArea == PetEffectArea.FULL_SCREEN) world else world.copy(top = min(lowerEffectTop, world.bottom))
         if(area != particleArea) { particleArea = area; particles.reset(area) }
-        particles.step(delta, effective, platforms, area, settings.effectIntensity, settings.effectSpeed, density)
-        state = state.copy(animationSeconds = state.animationSeconds + delta, rippleAge = state.rippleAge + delta,
-            parallax = state.parallax + (parallax - state.parallax) * (1f - exp(-delta / .12f)), appearance = settings.appearance)
+        val targetNight = if (settings.nightDesktop && scheduledSleep) 1f else 0f
+        val blend = state.nightBlend + (targetNight - state.nightBlend).coerceIn(-delta / 2f, delta / 2f)
+        particles.step(delta * (1f - .65f * blend), weather.resolved, if (workspaceVisible) platforms else emptyList(),
+            area, settings.effectIntensity, settings.effectSpeed, density)
+        state = state.copy(nightBlend = blend, animationSeconds = state.animationSeconds + delta, rippleAge = state.rippleAge + delta,
+            parallax = state.parallax + (parallax * (1f - .75f * blend) - state.parallax) * (1f - exp(-delta / .12f)), appearance = settings.appearance)
     }
     private fun step(dt: Float) {
         if (shouldSleep) {
@@ -341,7 +367,7 @@ class PetEngine(seed: Int = 19) {
             if(restSeconds > 0f) {
                 restSeconds = (restSeconds - dt).coerceAtLeast(0f)
             } else if(decisionIn <= 0 && route.isEmpty() && !returningToRest) {
-                if(roamSeconds < ROAM_BEFORE_REST_SECONDS || !startRestRoute(source)) {
+                if(options.talkMode || roamSeconds < ROAM_BEFORE_REST_SECONDS || !startRestRoute(source)) {
                     val alternatives = roamingSurfaces().filter {
                         it.id != source.id && (reachable(source, it) || path(source, it).isNotEmpty())
                     }
@@ -476,8 +502,14 @@ class ParticleField(seed: Int, val count: Int = 128) {
             else vy[i] = if(weather == PetWeather.SNOW) (24f + i % 30) * density else sin(x[i] * .015f) * 12 * density
             y[i] += vy[i] * elapsed
             if(weather == PetWeather.RAIN && !bounced[i] && vy[i] > 0) {
-                val hit = platforms.filter { x[i] >= it.bounds.left && x[i] <= it.bounds.right && before <= it.bounds.top && y[i] >= it.bounds.top }.minByOrNull { it.bounds.top }
-                if(hit != null) { y[i] = hit.bounds.top; vy[i] = -abs(vy[i]) * .28f; splash[i] = .4f
+                var hitTop = Float.POSITIVE_INFINITY
+                for (platform in platforms) {
+                    val bounds = platform.bounds
+                    if (x[i] >= bounds.left && x[i] <= bounds.right && before <= bounds.top && y[i] >= bounds.top) {
+                        hitTop = min(hitTop, bounds.top)
+                    }
+                }
+                if(hitTop.isFinite()) { y[i] = hitTop; vy[i] = -abs(vy[i]) * .28f; splash[i] = .4f
                     splashX[i] = x[i]; splashY[i] = y[i]; bounced[i] = true }
             }
             if(y[i] > area.bottom || y[i] < area.top) respawn(i, area)
@@ -514,27 +546,81 @@ class PetViewModel(application: Application) : AndroidViewModel(application) {
     internal val engine = PetEngine()
     private val mutable = MutableStateFlow(engine.state)
     val ui: StateFlow<PetUiState> = mutable.asStateFlow()
+    private val careFeedback = MutableStateFlow<PetCareEvent?>(null)
+    internal val careEvents = careFeedback.asStateFlow()
     private val image = MutableStateFlow<ImageBitmap?>(null)
     val photo = image.asStateFlow()
-    private val errors = MutableStateFlow<String?>(null)
+    private val errors = MutableStateFlow<Int?>(null)
     val error = errors.asStateFlow()
     internal var frameCount = 0L; private set
     internal var running = false; private set
     internal var powerRegistrations = 0; private set
     private var power = PowerState()
-    private var lastStats = 0L; private var lastSave = 0L; private var lastEnvironment = 0L
+    private var lastSave = 0L
     private var parallax = Offset.Zero
+    private var foreground = false
+    private val powerManager = application.getSystemService(PowerManager::class.java)
+    private var screenInteractive = powerManager.isInteractive
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_SCREEN_ON -> setScreenInteractive(true)
+                Intent.ACTION_SCREEN_OFF -> setScreenInteractive(false)
+            }
+        }
+    }
     private val photoFile get() = File(getApplication<Application>().filesDir, "pet-wallpaper.jpg")
-    init { viewModelScope.launch { engine.restore(repository.resume(System.currentTimeMillis())); publish(); reloadPhoto() } }
+    init {
+        val filter = IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_SCREEN_OFF) }
+        ContextCompat.registerReceiver(application, screenReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        viewModelScope.launch { engine.restore(repository.resume(System.currentTimeMillis())); publish(); reloadPhoto() }
+    }
+    override fun onCleared() {
+        getApplication<Application>().unregisterReceiver(screenReceiver)
+        super.onCleared()
+    }
     private fun publish() { mutable.value = engine.state }
     fun configure(change: (PetSettings) -> PetSettings) { viewModelScope.launch { repository.update(change) } }
+    internal fun setTalkMode(enabled: Boolean) {
+        val now = System.currentTimeMillis()
+        if (engine.state.ready) {
+            if (enabled) persist(now)
+            else engine.restore(engine.state.stats.copy(lastUpdatedTimestamp = now))
+        }
+        if (enabled) {
+            dismissSources()
+            careFeedback.value = null
+        }
+        configure { it.copy(talkMode = enabled) }
+    }
     fun viewport(width: Int, height: Int, density: Float, bottom: Int) { engine.viewport(width.toFloat(), height.toFloat(), density, bottom.toFloat()); publish() }
     fun surfaces(value: List<PlatformSurface>, page: Int, restPage: Int?) { engine.surfaces(value, page, restPage); publish() }
+    fun setForeground(value: Boolean) {
+        if (foreground == value) return
+        if (engine.state.ready) persist()
+        foreground = value
+    }
+    internal fun setScreenInteractive(value: Boolean, now: Long = System.currentTimeMillis()) {
+        if (screenInteractive == value) return
+        // Settle elapsed time using the state that applied before this transition.
+        if (engine.state.ready) persist(now)
+        screenInteractive = value
+    }
+    private fun advanceElapsed(now: Long) {
+        if (settings.value.talkMode) {
+            engine.restore(engine.state.stats.copy(lastUpdatedTimestamp = now))
+            return
+        }
+        if (screenInteractive) {
+            environment(now)
+            engine.advanceStats(now)
+        } else engine.restWhileAway(now)
+    }
     fun resume() {
         if (running) return
-        val now = System.currentTimeMillis()
-        engine.restWhileAway(now)
-        running = true; environment(now); publish()
+        advanceElapsed(System.currentTimeMillis())
+        running = true
+        publish()
     }
     fun pause() {
         if (!running) return
@@ -552,42 +638,100 @@ class PetViewModel(application: Application) : AndroidViewModel(application) {
         val config = settings.value
         val minute = clock.hour * 60 + clock.minute
         engine.environment(power, minute >= DEFAULT_SLEEP_AT || minute < DEFAULT_WAKE_AT, config.scheduledSleep(minute))
-        lastEnvironment = now
     }
-    fun frame(seconds: Float, now: Long = System.currentTimeMillis(), moveCharacter: Boolean = true) {
-        if(!running) return
-        frameCount++
-        if(now - lastStats >= 1000 || now < lastEnvironment) {
-            environment(now)
-            engine.advanceStats(now)
-            lastStats = now
+    fun refreshStats(now: Long = System.currentTimeMillis()) {
+        if (!foreground || !engine.state.ready) return
+        if (now - lastSave >= 60_000) persist(now)
+        else {
+            advanceElapsed(now)
+            publish()
         }
-        val config = settings.value
-        engine.tick(seconds, if(config.wallpaperEnabled) config.weather else PetWeather.NONE, parallax, config, moveCharacter); publish()
-        if(now - lastSave >= 60_000) persist()
     }
-    fun hit(point: Offset): Boolean = settings.value.enabled && engine.state.let { it.visible && Rect(it.feet.x - it.sizePx / 2, it.feet.y - it.sizePx, it.feet.x + it.sizePx / 2, it.feet.y).contains(point) }
-    fun touch(point: Offset) { if(hit(point)) pat() else { engine.target(point); publish() } }
+    fun frame(seconds: Float, moveCharacter: Boolean = true, workspaceVisible: Boolean = true) {
+        if (!running) return
+        frameCount++
+        val config = settings.value
+        engine.tick(seconds, if (config.wallpaperEnabled) config.weather else PetWeather.NONE, parallax, config, moveCharacter, workspaceVisible)
+        publish()
+    }
+    fun hit(point: Offset): Boolean = settings.value.characterEnabled && engine.state.let { it.visible && Rect(it.feet.x - it.sizePx / 2, it.feet.y - it.sizePx, it.feet.x + it.sizePx / 2, it.feet.y).contains(point) }
+    fun touch(point: Offset) { if(hit(point)) tapPet() else { engine.target(point); publish() } }
+    private val showSources = MutableStateFlow(false)
+    val sourcePicker = showSources.asStateFlow()
+    fun dismissSources() { showSources.value = false }
+    fun tapPet() {
+        if (settings.value.talkMode) return
+        pat()
+        if (eligibleSources().size > 1) showSources.value = true
+    }
     fun pat() {
-        if (!engine.state.ready) return
+        if (!engine.state.ready || settings.value.talkMode) return
         val now = System.currentTimeMillis()
-        if (!running) engine.restWhileAway(now)
+        advanceElapsed(now)
+        val sources = eligibleSources()
+        (previousSource?.takeIf { it in sources } ?: sources.keys.firstOrNull())?.let(::showBubble)
         engine.pat(now)
         persist(now)
     }
     fun clean() {
-        if (!engine.state.ready) return
+        if (!engine.state.ready || settings.value.talkMode) return
         val now = System.currentTimeMillis()
-        if (!running) engine.restWhileAway(now)
+        advanceElapsed(now)
         engine.clean(now)
         persist(now)
     }
+    fun feed() {
+        if (!engine.state.ready || settings.value.talkMode) return
+        val now = System.currentTimeMillis()
+        advanceElapsed(now)
+        engine.feed(now)
+        persist(now)
+    }
+    internal fun care(action: PetCareAction, roomId: String) {
+        if (!engine.state.ready || settings.value.talkMode) return
+        when (action) {
+            PetCareAction.FEED -> feed()
+            PetCareAction.CLEAN -> clean()
+            PetCareAction.PAT, PetCareAction.PLAY -> pat()
+            PetCareAction.REST -> configure { it.copy(restPlace = petRestItem(roomId)) }
+        }
+        careFeedback.value = PetCareEvent(action, android.os.SystemClock.elapsedRealtimeNanos())
+    }
+
+    private val bubble = MutableStateFlow<String?>(null)
+    val bubblePackage = bubble.asStateFlow()
+    private var bubbleTimer: Job? = null
+    private var previousSource: String? = null
+
+    private fun eligibleSources(): Map<String, Int> {
+        val config = settings.value
+        val active = com.prismglass.launcher.notifications.BadgeStore.petMessages.value
+        if (!config.enabled || !config.messagesEnabled) return emptyMap()
+        return (if (config.messagesOnly) active.messages else active.all)
+            .filterKeys { config.allMessageApps || it in config.messageApps }
+    }
+
+    fun showBubble(packageName: String) {
+        if (packageName !in eligibleSources()) return
+        previousSource = packageName
+        bubbleTimer?.cancel()
+        bubble.value = packageName
+        bubbleTimer = viewModelScope.launch {
+            delay(settings.value.bubbleSeconds * 1000L)
+            bubble.value = null
+        }
+    }
+
     fun messages(active: com.prismglass.launcher.notifications.PetNotificationSources) {
         val config = settings.value
+        if (bubble.value != null && bubble.value !in eligibleSources()) {
+            bubbleTimer?.cancel()
+            bubble.value = null
+        }
         engine.notifications(config.messageCount(if(config.messagesOnly) active.messages else active.all)); publish()
     }
     private fun persist(now: Long = System.currentTimeMillis()) {
-        if (running) engine.advanceStats(now) else engine.restWhileAway(now)
+        advanceElapsed(now)
         publish()
         val snapshot = engine.state.stats; lastSave = now
         if(snapshot.lastUpdatedTimestamp > 0 && engine.state.ready) viewModelScope.launch { repository.save(snapshot) }
@@ -615,7 +759,7 @@ class PetViewModel(application: Application) : AndroidViewModel(application) {
         awaitClose { context.unregisterReceiver(receiver); powerRegistrations-- }
     }.conflate()
     private suspend fun reloadPhoto() { image.value = withContext(Dispatchers.IO) { if(photoFile.exists()) BitmapFactory.decodeFile(photoFile.path)?.asImageBitmap() else null } }
-    fun choosePhoto(uri: Uri) { viewModelScope.launch {
+    fun choosePhoto(uri: Uri, enableWallpaper: Boolean = false) { viewModelScope.launch {
         try {
             withContext(Dispatchers.IO) {
                 val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(getApplication<Application>().contentResolver, uri)) { decoder, info, _ ->
@@ -627,9 +771,11 @@ class PetViewModel(application: Application) : AndroidViewModel(application) {
                 try { temporary.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it)) }; check(temporary.renameTo(photoFile)) }
                 finally { bitmap.recycle(); temporary.delete() }
             }
-            reloadPhoto(); errors.value = null
+            reloadPhoto()
+            if (enableWallpaper) repository.update { it.copy(wallpaperEnabled = true, background = PetBackgroundMode.PHOTO_PARALLAX) }
+            errors.value = null
         } catch (cancel: CancellationException) { throw cancel }
-        catch (_: Exception) { errors.value = "Nie udało się wczytać zdjęcia. Wybierz je ponownie." }
+        catch (_: Exception) { errors.value = R.string.pet_photo_error }
     } }
     fun systemPhoto() { viewModelScope.launch { withContext(Dispatchers.IO) { photoFile.delete() }; image.value = null; errors.value = null } }
 }

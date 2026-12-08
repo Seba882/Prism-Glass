@@ -17,12 +17,17 @@ val releaseStore = signingValue("storeFile", "PRISM_KEYSTORE")
 android {
     namespace = "com.prismglass.launcher"
     compileSdk = 37
+    ndkVersion = "28.2.13676358"
+    externalNativeBuild.cmake {
+        path = file("src/main/cpp/CMakeLists.txt")
+        version = "3.22.1"
+    }
     defaultConfig {
         applicationId = "com.prismglass.launcher"
         minSdk = 31
         targetSdk = 37
-        versionCode = 57
-        versionName = "0.22.21"
+        versionCode = 92
+        versionName = "0.22.56"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     sourceSets.getByName("androidTest").assets.directories.add("$projectDir/schemas")
@@ -65,6 +70,8 @@ android {
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 
 dependencies {
+    implementation("com.alphacephei:vosk-android:0.3.75")
+    implementation("com.google.ai.edge.litert:litert:1.4.1")
     implementation("androidx.datastore:datastore-preferences:1.3.0")
     implementation("androidx.room:room-runtime:2.8.5")
     implementation("androidx.room:room-ktx:2.8.5")

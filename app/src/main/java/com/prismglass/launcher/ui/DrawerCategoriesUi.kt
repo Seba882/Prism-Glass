@@ -1,23 +1,32 @@
 package com.prismglass.launcher.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.LayoutDirection
 import com.prismglass.launcher.R
 import com.prismglass.launcher.apps.AppSearch
 import com.prismglass.launcher.apps.LauncherApp
@@ -52,35 +61,77 @@ internal fun DrawerSearchField(query: String, onQueryChange: (String) -> Unit,
 }
 
 @Composable
-internal fun DrawerAction(onClick: () -> Unit, modifier: Modifier, label: String) {
-    val colors = MaterialTheme.colorScheme
-    FilledTonalButton(onClick = onClick, modifier = modifier,
-        colors = ButtonDefaults.filledTonalButtonColors(containerColor = colors.secondaryContainer,
-            contentColor = colors.onSecondaryContainer),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
-        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+internal fun DrawerHeader(
+    onBack: () -> Unit,
+    onNewFolder: () -> Unit,
+    onManageCategories: () -> Unit,
+    onLayout: () -> Unit,
+    canCreateFolder: Boolean,
+    reverseApps: Boolean,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val tint = LocalContentColor.current
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val title = stringResource(R.string.all_apps)
+    val back = stringResource(R.string.home)
+    val more = stringResource(R.string.drawer_more_actions)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onBack, modifier = Modifier.testTag("homeButton").semantics { contentDescription = back }) {
+            Canvas(Modifier.size(24.dp)) {
+                val center = size.height / 2
+                val tip = size.width * if (rtl) .74f else .26f
+                val elbow = size.width / 2
+                val end = size.width - tip
+                val stroke = 2.dp.toPx()
+                drawLine(tint, Offset(tip, center), Offset(elbow, center - size.height * .24f), stroke, StrokeCap.Round)
+                drawLine(tint, Offset(tip, center), Offset(elbow, center + size.height * .24f), stroke, StrokeCap.Round)
+                drawLine(tint, Offset(tip, center), Offset(end, center), stroke, StrokeCap.Round)
+            }
+        }
+        Text(title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            autoSize = TextAutoSize.StepBased(14.sp, 22.sp, .5.sp),
+            style = MaterialTheme.typography.titleLarge.copy(shadow = drawerTextShadow()))
+        Box {
+            IconButton(onClick = { expanded = true },
+                modifier = Modifier.testTag("drawerMore").semantics { contentDescription = more }) {
+                Canvas(Modifier.size(24.dp)) {
+                    for (index in -1..1) {
+                        drawCircle(tint, 2.dp.toPx(), Offset(size.width / 2, size.height / 2 + index * 6.dp.toPx()))
+                    }
+                }
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                DropdownMenuItem(text = { Text(stringResource(R.string.drawer_new_folder)) },
+                    onClick = { expanded = false; onNewFolder() }, enabled = canCreateFolder,
+                    modifier = Modifier.testTag("newDrawerFolder"))
+                DropdownMenuItem(text = { Text(stringResource(R.string.drawer_categories)) },
+                    onClick = { expanded = false; onManageCategories() }, modifier = Modifier.testTag("drawerCategoriesManage"))
+                DropdownMenuItem(text = { Text(stringResource(R.string.drawer_layout_and_sort)) },
+                    trailingIcon = { Text(drawerOrderLabel(reverseApps), style = MaterialTheme.typography.labelMedium) },
+                    onClick = { expanded = false; onLayout() }, modifier = Modifier.testTag("drawerLayoutSettings"))
+            }
+        }
     }
 }
 
 @Composable
-internal fun DrawerCategoryBar(categories: Map<String, Set<String>>, selected: String?, onSelect: (String?) -> Unit,
-    onManage: () -> Unit) {
+internal fun drawerOrderLabel(reversed: Boolean) =
+    stringResource(if (reversed) R.string.drawer_sort_descending else R.string.drawer_sort_ascending)
+
+@Composable
+internal fun DrawerCategoryBar(categories: Map<String, Set<String>>, selected: String?, onSelect: (String?) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val chipColors = FilterChipDefaults.filterChipColors(containerColor = colors.surfaceContainer,
         labelColor = colors.onSurface, selectedContainerColor = colors.primary, selectedLabelColor = colors.onPrimary)
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            item {
-                FilterChip(selected == null, { onSelect(null) }, { Text(stringResource(R.string.drawer_category_all)) },
-                    modifier = Modifier.testTag("drawerCategoryAll"), colors = chipColors)
-            }
-            items(categories.keys.toList(), key = { it }) { name ->
-                FilterChip(selected == name, { onSelect(name) }, { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    modifier = Modifier.widthIn(max = 180.dp).testTag("drawerCategory:$name"), colors = chipColors)
-            }
+    LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        item {
+            FilterChip(selected == null, { onSelect(null) }, { Text(stringResource(R.string.drawer_category_all)) },
+                modifier = Modifier.testTag("drawerCategoryAll"), colors = chipColors)
         }
-        DrawerAction(onManage, Modifier.testTag("drawerCategoriesManage"), stringResource(R.string.drawer_categories))
+        items(categories.keys.toList(), key = { it }) { name ->
+            FilterChip(selected == name, { onSelect(name) }, { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                modifier = Modifier.widthIn(max = 180.dp).testTag("drawerCategory:$name"), colors = chipColors)
+        }
     }
 }
 

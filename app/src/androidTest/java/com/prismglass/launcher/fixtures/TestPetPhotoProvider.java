@@ -20,10 +20,10 @@ public final class TestPetPhotoProvider extends ContentProvider {
     @Override public String getType(Uri uri) { return "image/png"; }
     @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
         if (!"/photo.png".equals(uri.getPath()) || !"r".equals(mode)) throw new FileNotFoundException();
-        File file = new File(getContext().getCacheDir(), "pet-photo-fixture.png");
+        File file = new File(getContext().getCacheDir(), "pet-photo-fixture-white-sky.png");
         if (!file.exists()) {
             Bitmap bitmap = Bitmap.createBitmap(720, 1600, Bitmap.Config.ARGB_8888);
-            Canvas canvas = new Canvas(bitmap); canvas.drawColor(Color.LTGRAY);
+            Canvas canvas = new Canvas(bitmap); canvas.drawColor(Color.WHITE);
             Paint paint = new Paint(); paint.setColor(Color.DKGRAY);
             canvas.drawRect(0, 780, 720, 1600, paint);
             paint.setColor(Color.GRAY); canvas.drawCircle(360, 330, 170, paint);

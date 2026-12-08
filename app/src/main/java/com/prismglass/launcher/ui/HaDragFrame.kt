@@ -4,6 +4,7 @@ import android.content.Context
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.widget.FrameLayout
+import com.prismglass.launcher.ha.isHaReturnEdge
 import kotlin.math.abs
 
 /** Screen coordinates stay stable while WindowManager moves this window under the finger. */
@@ -29,13 +30,14 @@ internal class HaDragFrame(context: Context, private val position: () -> Float,
         when(event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = event.rawX; downY = event.rawY; start = position(); dragging = false
-                eligible = event.x >= width * .5f || event.x <= 48 * resources.displayMetrics.density
+                eligible = isHaReturnEdge(event.x, width, resources.displayMetrics.density)
             }
             MotionEvent.ACTION_POINTER_DOWN -> eligible = false
             MotionEvent.ACTION_MOVE -> {
-                if(!dragging && abs(event.rawY - downY) > slop && abs(event.rawY - downY) > abs(event.rawX - downX) * 1.35f) eligible = false
-                if(!dragging && eligible && event.pointerCount == 1 && abs(event.rawX - downX) > slop &&
-                    abs(event.rawX - downX) > abs(event.rawY - downY) * 1.35f) {
+                val leftward = downX - event.rawX
+                val vertical = abs(event.rawY - downY)
+                if (!dragging && (leftward < -slop || vertical > slop && vertical > abs(leftward) * 1.35f)) eligible = false
+                if (!dragging && eligible && event.pointerCount == 1 && leftward > slop && leftward > vertical * 1.35f) {
                     dragging = true
                     // The intercepted MOVE first cancels the child's stream;
                     // ViewGroup may deliver our first onTouchEvent on the next MOVE.

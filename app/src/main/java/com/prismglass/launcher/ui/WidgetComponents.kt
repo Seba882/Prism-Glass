@@ -1,41 +1,48 @@
 package com.prismglass.launcher.ui
 
 import android.appwidget.AppWidgetProviderInfo
-import android.os.Bundle
+import android.appwidget.AppWidgetHostView
+import android.graphics.Rect
 import android.util.SizeF
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import com.prismglass.launcher.R
-import com.prismglass.launcher.settings.GlassTarget
 import com.prismglass.launcher.widgets.WidgetController
 import com.prismglass.launcher.workspace.*
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.roundToInt
 
 val LocalWidgetController = staticCompositionLocalOf<WidgetController?> { null }
 
+internal fun canResizeWidget(item: LayoutItem, info: AppWidgetProviderInfo?): Boolean =
+    PetWidgetKind.fromProvider(item.provider) != null || info != null && info.resizeMode != AppWidgetProviderInfo.RESIZE_NONE
+
 @Composable
-fun HostedWidget(item: LayoutItem, registry: DragRegistry, revision: Long, onMenu: (ItemPayload) -> Unit, modifier: Modifier) {
+fun HostedWidget(item: LayoutItem, registry: DragRegistry, revision: Long, onMenu: (ItemPayload) -> Unit, modifier: Modifier, pet: com.prismglass.launcher.pet.PetViewModel? = null) {
     val controller = LocalWidgetController.current
     val info = remember(controller, item.widgetId, revision) { runCatching { item.widgetId?.let { controller?.manager?.getAppWidgetInfo(it) } }.getOrNull() }
     val payload = ItemPayload(item.id, title = item.title)
@@ -44,7 +51,10 @@ fun HostedWidget(item: LayoutItem, registry: DragRegistry, revision: Long, onMen
     var size by remember(item.widgetId) { mutableStateOf(SizeF(0f, 0f)) }
     Box(modifier.then(Modifier.sourceBounds(registry, "item:${item.id}", payload))
         .testTag("widget:${item.id}").semantics { onLongClick(label) { onMenu(payload); true } }) {
-        if (controller != null && info != null) {
+        val builtIn = PetWidgetKind.fromProvider(item.provider)
+        if (builtIn != null && item.widgetId == null) {
+            PetCareWidget(builtIn, pet, item.id)
+        } else if (controller != null && info != null) {
             key(item.widgetId, info.provider) {
                 AndroidView(factory = { context -> controller.host.createView(context, item.widgetId!!, info) },
                     modifier = Modifier.fillMaxSize().onSizeChanged { pixels ->
@@ -69,102 +79,163 @@ fun HostedWidget(item: LayoutItem, registry: DragRegistry, revision: Long, onMen
 fun WidgetMenu(item: LayoutItem, locked: Boolean, onDismiss: () -> Unit, onMove: () -> Unit, onResize: () -> Unit, onRemove: () -> Unit) {
     val controller = LocalWidgetController.current
     val info = remember(item.widgetId) { item.widgetId?.let { controller?.manager?.getAppWidgetInfo(it) } }
+    val builtIn = PetWidgetKind.fromProvider(item.provider)
     GlassAlertDialog(onDismissRequest = onDismiss, title = { Text(item.title) }, text = {
         Column {
             Text(stringResource(R.string.widget_span, item.spanX, item.spanY))
+            if (builtIn == null && info != null && info.resizeMode and AppWidgetProviderInfo.RESIZE_VERTICAL == 0) {
+                Text(stringResource(R.string.widget_fixed_height), style = MaterialTheme.typography.bodySmall)
+            }
             if (locked) Text(stringResource(R.string.layout_locked), style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = { onResize(); onDismiss() }, enabled = !locked && canResizeWidget(item, info), modifier = Modifier.testTag("resizeWidget")) { Text(stringResource(R.string.widget_resize)) }
             TextButton(onClick = { onMove(); onDismiss() }, enabled = !locked, modifier = Modifier.testTag("moveWidget")) { Text(stringResource(R.string.move_item)) }
-            TextButton(onClick = { onResize(); onDismiss() }, enabled = !locked && info != null && info.resizeMode != AppWidgetProviderInfo.RESIZE_NONE, modifier = Modifier.testTag("resizeWidget")) { Text(stringResource(R.string.widget_resize)) }
             if (info?.configure != null && info.widgetFeatures and AppWidgetProviderInfo.WIDGET_FEATURE_RECONFIGURABLE != 0)
                 TextButton(onClick = { controller?.configure(item); onDismiss() }) { Text(stringResource(R.string.widget_configure)) }
-            if (info == null) TextButton(onClick = { controller?.rebind(item); onDismiss() }) { Text(stringResource(R.string.widget_rebind)) }
+            if (info == null && builtIn == null) TextButton(onClick = { controller?.rebind(item); onDismiss() }) { Text(stringResource(R.string.widget_rebind)) }
             TextButton(onClick = { onRemove(); onDismiss() }, enabled = !locked, modifier = Modifier.testTag("removeWidget")) { Text(stringResource(R.string.widget_remove)) }
         }
     }, confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } })
 }
 
-/** Span range a widget may take, from its provider's resize mode and min/max sizes (in cells). */
-data class WidgetSpanLimits(val horizontal: Boolean, val vertical: Boolean, val x: IntRange, val y: IntRange)
-
-fun widgetSpanLimits(item: LayoutItem, config: LayoutConfig, info: AppWidgetProviderInfo?, density: Float, cellWidth: Float, cellHeight: Float): WidgetSpanLimits {
-    val horizontal = info != null && info.resizeMode and AppWidgetProviderInfo.RESIZE_HORIZONTAL != 0
-    val vertical = info != null && info.resizeMode and AppWidgetProviderInfo.RESIZE_VERTICAL != 0
-    fun range(enabled: Boolean, min: Int, max: Int, cell: Float, cells: Int, current: Int): IntRange {
-        if (!enabled || info == null) return current..current
-        val low = kotlin.math.ceil((min / density + 16f) / cell).toInt().coerceIn(1, cells)
-        val high = if (max > 0) kotlin.math.floor(max / density / cell).toInt().coerceIn(low, cells) else cells
-        return minOf(low, current)..maxOf(high, current)
-    }
-    return WidgetSpanLimits(horizontal, vertical,
-        range(horizontal, info?.minResizeWidth ?: 0, info?.maxResizeWidth ?: 0, cellWidth, config.columns, item.spanX),
-        range(vertical, info?.minResizeHeight ?: 0, info?.maxResizeHeight ?: 0, cellHeight, config.rows, item.spanY))
+/** Number of cells available on one provider-supported axis. All dimensions are in pixels. */
+internal fun widgetSpanRange(defaultSize: Int, minResize: Int, maxResize: Int, padding: Float,
+    cell: Float, cells: Int, current: Int): IntRange {
+    val minContent = if (minResize in 1..defaultSize) minResize else defaultSize
+    val minimum = ceil((minContent + padding) / cell).toInt().coerceIn(1, cells)
+    val maximum = if (maxResize > 0 && maxResize >= defaultSize) {
+        floor((maxResize + padding) / cell).toInt().coerceIn(minimum, cells)
+    } else cells
+    // A saved widget may predate a change in screen size or provider constraints.
+    return minOf(current, minimum)..maxOf(current, maximum)
 }
 
-private enum class Edge { LEFT, TOP, RIGHT, BOTTOM }
+private enum class Edge(val alignment: Alignment, val label: Int, val horizontal: Boolean, val leading: Boolean) {
+    LEFT(Alignment.CenterStart, R.string.widget_resize_start, true, true),
+    RIGHT(Alignment.CenterEnd, R.string.widget_resize_end, true, false),
+    TOP(Alignment.TopCenter, R.string.widget_resize_top, false, true),
+    BOTTOM(Alignment.BottomCenter, R.string.widget_resize_bottom, false, false);
 
-/**
- * Live resize on the desktop: drag the edge handles, the widget snaps to grid cells while dragging
- * and stops at other items. The new size is saved when the finger is lifted; "Gotowe" or Back ends the mode.
- */
+    fun resize(start: LayoutItem, delta: Int, range: IntRange, layout: LayoutState): LayoutItem {
+        val columns = layout.config.columns
+        val origin = if (horizontal) start.position % columns else start.position / columns
+        val span = if (horizontal) start.spanX else start.spanY
+        val pageLimit = if (leading) origin + span else (if (horizontal) columns else layout.config.rows) - origin
+        val target = (span + if (leading) -delta else delta).coerceIn(range.first, minOf(pageLimit, range.last))
+        // Fast drags may cross several cells in one event. Stop at the nearest obstruction.
+        val candidates = if (target >= span) target downTo span else target..span
+        for (size in candidates) {
+            val shift = if (leading) span - size else 0
+            val candidate = if (horizontal) start.copy(position = start.position + shift, spanX = size)
+                else start.copy(position = start.position + shift * columns, spanY = size)
+            if (LayoutEngine.fits(layout, candidate)) return candidate
+        }
+        return start
+    }
+}
+
 @Composable
-fun WidgetResizeFrame(
-    item: LayoutItem, layout: LayoutState, cellWidth: androidx.compose.ui.unit.Dp, cellHeight: androidx.compose.ui.unit.Dp,
-    onPreview: (LayoutItem?) -> Unit, onCommit: (LayoutItem) -> Unit, onDone: () -> Unit,
+internal fun WidgetResizeFrame(
+    item: LayoutItem, layout: LayoutState, cellWidth: Dp, cellHeight: Dp,
+    onPreview: (LayoutItem?) -> Unit, onCommit: (LayoutItem) -> Unit,
 ) {
     val controller = LocalWidgetController.current
-    val info = remember(item.widgetId) { runCatching { item.widgetId?.let { controller?.manager?.getAppWidgetInfo(it) } }.getOrNull() }
+    val info = remember(controller, item.widgetId) {
+        runCatching { item.widgetId?.let { controller?.manager?.getAppWidgetInfo(it) } }.getOrNull()
+    }
+    val context = LocalContext.current
+    val padding = remember(context, info, LocalDensity.current.density) {
+        info?.let { AppWidgetHostView.getDefaultPaddingForWidget(context, it.provider, null) } ?: Rect()
+    }
+    val gap = LocalLauncherPreferences.current.gap.dp * 2
     val density = LocalDensity.current
-    val limits = widgetSpanLimits(item, layout.config, info, density.density, cellWidth.value, cellHeight.value)
-    val columns = layout.config.columns
+    val builtIn = PetWidgetKind.fromProvider(item.provider)
+    val xRange = with(density) {
+        when {
+            builtIn != null -> minOf(builtIn.minimumColumns, item.spanX)..layout.config.columns
+            info != null && info.resizeMode and AppWidgetProviderInfo.RESIZE_HORIZONTAL != 0 ->
+                widgetSpanRange(info.minWidth, info.minResizeWidth, info.maxResizeWidth,
+                    padding.left + padding.right + gap.toPx(), cellWidth.toPx(), layout.config.columns, item.spanX)
+            else -> item.spanX..item.spanX
+        }
+    }
+    val yRange = with(density) {
+        when {
+            builtIn != null -> 1..layout.config.rows
+            info != null && info.resizeMode and AppWidgetProviderInfo.RESIZE_VERTICAL != 0 ->
+                widgetSpanRange(info.minHeight, info.minResizeHeight, info.maxResizeHeight,
+                    padding.top + padding.bottom + gap.toPx(), cellHeight.toPx(), layout.config.rows, item.spanY)
+            else -> item.spanY..item.spanY
+        }
+    }
     var current by remember(item) { mutableStateOf(item) }
-    val latest by rememberUpdatedState(item)
-    val col = current.position % columns; val row = current.position / columns
+    val columns = layout.config.columns
     val primary = MaterialTheme.colorScheme.primary
-    Box(Modifier.fillMaxSize()) {
-    Box(Modifier.offset(cellWidth * col, cellHeight * row).size(cellWidth * current.spanX, cellHeight * current.spanY)
-        .border(2.dp, primary, androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).testTag("widgetResizeFrame")) {
-        Edge.entries.filter { if (it == Edge.LEFT || it == Edge.RIGHT) limits.horizontal else limits.vertical }.forEach { edge ->
-            val alignment = when (edge) { Edge.LEFT -> Alignment.CenterStart; Edge.RIGHT -> Alignment.CenterEnd; Edge.TOP -> Alignment.TopCenter; Edge.BOTTOM -> Alignment.BottomCenter }
-            val shift = when (edge) { Edge.LEFT -> Modifier.offset(x = (-20).dp); Edge.RIGHT -> Modifier.offset(x = 20.dp); Edge.TOP -> Modifier.offset(y = (-20).dp); Edge.BOTTOM -> Modifier.offset(y = 20.dp) }
-            Box(Modifier.align(alignment).then(shift).size(40.dp).testTag("resizeHandle:${edge.name}")
-                .pointerInput(edge, layout) {
-                    var start = latest; var dx = 0f; var dy = 0f
-                    detectDragGestures(
-                        onDragStart = { start = latest; current = latest; dx = 0f; dy = 0f },
-                        onDragEnd = { val result = current; onPreview(null); if (result != start) onCommit(result) },
-                        onDragCancel = { current = start; onPreview(null) },
-                    ) { change, amount ->
-                        change.consume(); dx += amount.x; dy += amount.y
-                        val dc = kotlin.math.round(dx / cellWidth.toPx()).toInt()
-                        val dr = kotlin.math.round(dy / cellHeight.toPx()).toInt()
-                        val c0 = start.position % columns; val r0 = start.position / columns
-                        val candidate = when (edge) {
-                            Edge.RIGHT -> start.copy(spanX = (start.spanX + dc).coerceIn(limits.x))
-                            Edge.BOTTOM -> start.copy(spanY = (start.spanY + dr).coerceIn(limits.y))
-                            Edge.LEFT -> { val span = (start.spanX - dc).coerceIn(limits.x); val c = (c0 + start.spanX - span).coerceAtLeast(0)
-                                start.copy(spanX = c0 + start.spanX - c, position = r0 * columns + c) }
-                            Edge.TOP -> { val span = (start.spanY - dr).coerceIn(limits.y); val r = (r0 + start.spanY - span).coerceAtLeast(0)
-                                start.copy(spanY = r0 + start.spanY - r, position = r * columns + c0) }
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    Box(Modifier.offset(cellWidth * (current.position % columns), cellHeight * (current.position / columns))
+        .size(cellWidth * current.spanX, cellHeight * current.spanY)
+        .border(2.dp, primary, RoundedCornerShape(12.dp)).testTag("widgetResizeFrame")) {
+        Edge.entries.forEach { edge ->
+            val range = if (edge.horizontal) xRange else yRange
+            if (range.first == range.last) return@forEach
+            val label = stringResource(edge.label)
+            val hitWidth = minOf(48.dp, cellWidth * current.spanX / 2)
+            val hitHeight = minOf(48.dp, cellHeight * current.spanY / 2)
+            Box(Modifier.align(edge.alignment).size(hitWidth, hitHeight).testTag("resizeHandle:${edge.name}")
+                .semantics { contentDescription = label }
+                .pointerInput(edge, layout, range, cellWidth, cellHeight, rtl) {
+                    // This surface is exclusively a resize handle. Claim the drag on down, before
+                    // a scrollable desktop or its horizontal pager can consume the gesture.
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        down.consume()
+                        val start = current
+                        var distance = 0f
+                        val cell = if (edge.horizontal) cellWidth.toPx() else cellHeight.toPx()
+                        try {
+                            do {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (change.isConsumed || event.changes.count { it.pressed } > 1) break
+                                val delta = change.positionChange()
+                                distance += if (edge.horizontal) (if (rtl) -delta.x else delta.x) else delta.y
+                                change.consume()
+                                val next = edge.resize(start, (distance / cell).roundToInt(), range, layout)
+                                if (next != current) {
+                                    current = next
+                                    onPreview(next)
+                                }
+                                if (!change.pressed) {
+                                    if (current != start) onCommit(current)
+                                    break
+                                }
+                            } while (true)
+                        } finally {
+                            current = start
+                            onPreview(null)
                         }
-                        // Only sizes that fit the page without covering other items are shown; otherwise the frame stays put.
-                        if (candidate != current && LayoutEngine.fits(layout, candidate)) { current = candidate; onPreview(candidate) }
                     }
-                }, contentAlignment = Alignment.Center) {
-                Box(Modifier.size(if (edge == Edge.LEFT || edge == Edge.RIGHT) 8.dp else 28.dp, if (edge == Edge.LEFT || edge == Edge.RIGHT) 28.dp else 8.dp)
-                    .background(primary, androidx.compose.foundation.shape.RoundedCornerShape(4.dp)))
+                }, contentAlignment = edge.alignment) {
+                Box(Modifier.size(if (edge.horizontal) 8.dp else 28.dp, if (edge.horizontal) 28.dp else 8.dp)
+                    .background(primary, RoundedCornerShape(4.dp)))
             }
         }
     }
-    // Size and "Done" sit in a bar at the bottom of the page, so they never cover a small widget.
-        Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = .9f), contentColor = MaterialTheme.colorScheme.onSurface) {
-                Text(stringResource(R.string.widget_span, current.spanX, current.spanY), Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.labelMedium)
-            }
-            Spacer(Modifier.width(6.dp))
-            Button(onClick = onDone, contentPadding = PaddingValues(horizontal = 12.dp), modifier = Modifier.height(32.dp).testTag("widgetResizeDone")) {
-                Text(stringResource(R.string.widget_resize_done))
-            }
+}
+
+@Composable
+internal fun WidgetResizeControls(item: LayoutItem, onDone: () -> Unit, onOptions: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+        Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface.copy(alpha = .9f),
+            contentColor = MaterialTheme.colorScheme.onSurface) {
+            Text(stringResource(R.string.widget_span, item.spanX, item.spanY), Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.labelMedium)
+        }
+        FilledTonalButton(onClick = onOptions, contentPadding = PaddingValues(horizontal = 12.dp), modifier = Modifier.testTag("widgetResizeOptions")) {
+            Text(stringResource(R.string.widget_options))
+        }
+        Button(onClick = onDone, contentPadding = PaddingValues(horizontal = 12.dp), modifier = Modifier.testTag("widgetResizeDone")) {
+            Text(stringResource(R.string.widget_resize_done))
         }
     }
 }

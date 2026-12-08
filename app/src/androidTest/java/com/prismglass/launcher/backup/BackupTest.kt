@@ -30,19 +30,23 @@ class BackupTest {
         LayoutItem("widget", title = "Zegar", provider = "pkg/Widget", widgetId = 37, spanX = 2, spanY = 2, container = "page:1", position = 0)))
     private fun prefs() = LauncherPreferences(iconSize = 59, theme = ThemeMode.DARK, systemWallpaper = false,
         hiddenApps = setOf("0:missing.pkg/Activity"), discover = DiscoverSettings(false, DiscoverProvider.BRIDGE),
-        glass = GlassSettings(mode = GlassMode.LITE), ha = HaSettings(localUrl = "http://secret.example:8123", remoteUrl = "https://private.example/?token=SECRET", dashboardPath = "/private/view"))
+        glass = GlassSettings(mode = GlassMode.LITE), ha = HaSettings(localUrl = "http://secret.example:8123",
+            remoteUrl = "https://private.example/?token=SECRET", dashboardPath = "/private/view", homeWifiNetworks = setOf("private-wifi")))
     @Test fun roundTripPreservesLayoutAndSettingsButNeverWidgetIdsOrHaAddresses() {
         val document = BackupCodec.capture(layout(), prefs(), 1234)
         val bytes = BackupCodec.encode(document)
         val text = String(bytes)
         assertFalse(text.contains("SECRET")); assertFalse(text.contains("secret.example")); assertFalse(text.contains("private/view")); assertFalse(text.contains("widgetId"))
+        assertFalse(text.contains("private-wifi"))
         val restored = BackupCodec.decode(bytes)
         assertEquals(document, restored)
         assertEquals(1, restored.widgets); assertEquals(1, restored.folders); assertEquals(2, restored.shortcuts)
         assertNull(restored.layout.items.last().widgetId)
-        val current = LauncherPreferences(ha = HaSettings(localUrl = "http://current:8123", dashboardPath = "/current/view"))
+        val current = LauncherPreferences(ha = HaSettings(localUrl = "http://current:8123",
+            dashboardPath = "/current/view", homeWifiNetworks = setOf("current-wifi")))
         val merged = BackupCodec.merge(restored.settings, current)
         assertEquals(current.ha.localUrl, merged.ha.localUrl); assertEquals(current.ha.dashboardPath, merged.ha.dashboardPath)
+        assertEquals(current.ha.homeWifiNetworks, merged.ha.homeWifiNetworks)
         assertEquals(59, merged.iconSize); assertEquals(GlassMode.LITE, merged.glass.mode)
         assertFalse(merged.discover.enabled)
     }
@@ -76,6 +80,20 @@ class BackupTest {
             reject(invalid)
         }
     }
+    @Test fun namedAndLegacyAccentPalettesRestoreToTheirOriginalAppearance() {
+        val prefs = prefs().copy(colorTheme = ColorTheme.MATRIX, accentColor = AccentPalette.presets[2], theme = ThemeMode.LIGHT)
+        val bytes = BackupCodec.encode(BackupCodec.capture(layout(), prefs))
+        val other = LauncherPreferences(colorTheme = ColorTheme.VAMPIRE)
+        val restored = BackupCodec.merge(BackupCodec.decode(bytes).settings, other)
+        assertEquals(prefs.colorTheme, restored.colorTheme)
+        assertEquals(prefs.accentColor, restored.accentColor)
+        assertEquals(ThemeMode.LIGHT, restored.theme)
+        val older = JSONObject(String(bytes))
+        older.getJSONObject("settings").remove("color_theme")
+        val original = BackupCodec.merge(BackupCodec.decode(older.toString().toByteArray()).settings, other)
+        assertNull(original.colorTheme)
+        assertEquals(prefs.accentColor, original.accentColor)
+    }
     @Test fun drawerCategoriesRoundTripAndOlderCopiesKeepExistingCategories() {
         val categories = mapOf("Dom" to setOf("0:example.home/Start"), "Gry" to emptySet())
         val current = prefs().copy(drawerCategories = categories)
@@ -86,6 +104,14 @@ class BackupTest {
         older.getJSONObject("settings").remove("drawer_categories")
         val settings = BackupCodec.decode(older.toString().toByteArray()).settings
         assertEquals(categories, BackupCodec.merge(settings, current).drawerCategories)
+    }
+    @Test fun drawerRuleRevisionRoundTripsAndOlderLayoutsStartAtZero() {
+        val layout = layout().let { it.copy(config = it.config.copy(drawerCategoryRevision = 1)) }
+        val bytes = BackupCodec.encode(BackupCodec.capture(layout, prefs()))
+        assertEquals(1, BackupCodec.decode(bytes).layout.config.drawerCategoryRevision)
+        val older = JSONObject(String(bytes))
+        older.getJSONObject("grid").remove("drawerCategoryRevision")
+        assertEquals(0, BackupCodec.decode(older.toString().toByteArray()).layout.config.drawerCategoryRevision)
     }
     @Test fun rejectsCollisionsOrphansAndForeignWidgetIds() {
         val collision = root(); collision.getJSONArray("items").getJSONObject(3).put("container", "page:0"); reject(collision)

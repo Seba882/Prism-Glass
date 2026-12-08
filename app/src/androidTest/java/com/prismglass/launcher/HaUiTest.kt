@@ -18,6 +18,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.lifecycle.Lifecycle
 import com.prismglass.launcher.ha.*
 import com.prismglass.launcher.home.LauncherViewModel
+import com.prismglass.launcher.pet.PetRepository
+import com.prismglass.launcher.pet.PetSettings
+import com.prismglass.launcher.pet.petDataStore
 import com.prismglass.launcher.settings.*
 import com.prismglass.launcher.workspace.*
 import java.net.ServerSocket
@@ -40,6 +43,8 @@ class HaUiTest {
     private lateinit var model: LauncherViewModel
     private lateinit var original: LauncherPreferences
     private lateinit var oldLayout: LayoutState
+    private lateinit var oldPet: PetSettings
+    private val petRepository get() = PetRepository(InstrumentationRegistry.getInstrumentation().targetContext.petDataStore)
     private lateinit var server: ServerSocket
     private val requests = AtomicInteger()
     private var running = true
@@ -61,7 +66,7 @@ class HaUiTest {
                 val request = input.readLine().orEmpty()
                 while (!input.readLine().isNullOrEmpty()) { }
                 val missing = request.contains("/missing")
-                if (request.contains("/dashboard/main")) requests.incrementAndGet()
+                if (request.startsWith("GET ") && request.contains("/dashboard/main")) requests.incrementAndGet()
                 val body = (if (missing) "Unavailable" else """
                     <!doctype html><html><head><title>HA WebView integration fixture</title><meta name="viewport" content="width=device-width,initial-scale=1"></head>
                     <body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#eee5ff">
@@ -76,9 +81,11 @@ class HaUiTest {
         }
         model = ViewModelProvider(compose.activity)[LauncherViewModel::class.java]
         runBlocking {
+            oldPet = petRepository.settings.first()
+            petRepository.update { PetSettings() }
             model.layoutRepository.initialize(); oldLayout = model.layoutRepository.state.first { it != null }!!
             original = model.preferencesRepository.data.first()
-            model.preferencesRepository.update { LauncherPreferences(discover = com.prismglass.launcher.settings.DiscoverSettings(enabled = false), ha = HaSettings(localUrl = base, dashboardPath = "/dashboard/main")) }
+            model.preferencesRepository.update { LauncherPreferences(discover = com.prismglass.launcher.settings.DiscoverSettings(enabled = false), ha = HaSettings(enabled = true, localUrl = base, dashboardPath = "/dashboard/main")) }
             model.layoutRepository.edit { LayoutState() }
         }
         compose.waitUntil(15_000) { model.preferences.value.ha.localUrl == base && model.workspace.value.layout?.items?.isEmpty() == true }
@@ -88,6 +95,7 @@ class HaUiTest {
     @After fun restore() {
         running = false; if (::server.isInitialized) server.close()
         if (::model.isInitialized && ::original.isInitialized) runBlocking { model.preferencesRepository.update { original }; model.layoutRepository.edit { oldLayout } }
+        if (::oldPet.isInitialized) runBlocking { petRepository.update { oldPet } }
     }
     private fun web(): HaWebView? { var view: HaWebView? = null; compose.activityRule.scenario.onActivity {
         view = android.view.inspector.WindowInspector.getGlobalWindowViews().firstNotNullOfOrNull { root -> root.findViewById<HaWebView>(R.id.ha_webview) }
@@ -165,11 +173,11 @@ class HaUiTest {
             try { automation.injectInputEvent(event, true) } finally { event.recycle() }
             SystemClock.sleep(80)
         }
-        send(MotionEvent.ACTION_DOWN, width * .8f)
+        send(MotionEvent.ACTION_DOWN, width * .92f)
         try {
             for(fraction in listOf(.65f, .5f, .35f)) {
                 send(MotionEvent.ACTION_MOVE, width * fraction)
-                val expected = -width * (.8f - fraction)
+                val expected = -width * (.92f - fraction)
                 try { compose.waitUntil(5000) { kotlin.math.abs(screenX() - expected) < width * .06f } }
                 catch(error: Throwable) { throw AssertionError("Screen drag expected x=$expected, actual=${screenX()}", error) }
             }
@@ -203,11 +211,29 @@ class HaUiTest {
             assertEquals("true", js("document.getElementById('panel').textContent==='$panel'"))
         }
     }
-    @Test fun rightHalfSwipeReturnsToDesktopWithoutStartingAtTheScreenEdge() {
+    @Test fun dashboardKeepsHorizontalDragsAndRightEdgeReturnsToDesktop() {
         openHa(); loaded()
         val area = compose.onNodeWithTag("haWebView").fetchSemanticsNode().boundsInRoot
+        js("""
+            document.body.style.touchAction='none';
+            window.fixtureSwipe=[];
+            document.addEventListener('pointerdown', e => window.fixtureSwipe=[e.clientX], {passive:true});
+            document.addEventListener('pointerup', e => window.fixtureSwipe.push(e.clientX), {passive:true});
+        """.trimIndent())
+        val root = compose.onNodeWithTag("launcherRoot")
+        root.performTouchInput {
+            swipe(Offset(area.left + area.width * .8f, area.center.y), Offset(area.left + area.width * .35f, area.center.y), 500)
+        }
+        compose.waitUntil(5_000) { js("fixtureSwipe.length===2 && fixtureSwipe[0]-fixtureSwipe[1]>30") == "true" }
+        compose.onNodeWithTag("haWebView").assertIsDisplayed()
+        root.performTouchInput {
+            swipe(Offset(area.left + area.width * .6f, area.center.y), Offset(area.left + area.width * .85f, area.center.y), 350)
+        }
+        compose.waitUntil(5_000) { js("fixtureSwipe.length===2 && fixtureSwipe[1]-fixtureSwipe[0]>30") == "true" }
+        compose.onNodeWithTag("haWebView").assertIsDisplayed()
+        val density = compose.activity.resources.displayMetrics.density
         compose.onNodeWithTag("launcherRoot").performTouchInput {
-            swipe(Offset(area.left + area.width * .65f, area.center.y), Offset(area.left + area.width * .1f, area.center.y), 500)
+            swipe(Offset(area.right - 34f * density, area.center.y), Offset(area.left + area.width * .1f, area.center.y), 500)
         }
         compose.waitUntil(10000) { runCatching { compose.onNodeWithTag("desktopPager").assertIsDisplayed(); true }.getOrDefault(false) }
     }

@@ -26,10 +26,11 @@ object BackupCodec {
     /** Backups from the upstream Violet Glass launcher stay importable. */
     val ACCEPTED_FORMATS = setOf(FORMAT, "violet-glass-backup")
     const val MAX_ITEMS = 5000
-    private val excluded = setOf("ha_local", "ha_remote", "ha_path", "ha_connection", "desktop_revision", "badges_enabled", "badge_style", "auto_rotate")
+    private val excluded = setOf("ha_local", "ha_remote", "ha_path", "ha_connection", "ha_home_wifi", "ha_home_wifi_networks", "ha_launch_apps",
+        "desktop_revision", "badges_enabled", "badge_style", "auto_rotate")
     private val schema by lazy { PreferencesRepository.snapshot(LauncherPreferences()).asMap().filterKeys { it.name !in excluded } }
-    private val optionalSettings = setOf("drawer_categories", "auto_add_new_apps", "pet_game_enabled", "accent_color",
-        "shelf_enabled", "shelf_rows", "shelf_columns", "shelf_apps", "shelf_icon_size", "drawer_recent_row", "search_contacts", "search_ha",
+    private val optionalSettings = setOf("drawer_categories", "drawer_rows", "folder_appearances", "automatic_drawer_folders", "auto_add_new_apps", "pet_game_enabled", "accent_color", "color_theme",
+        "shelf_enabled", "shelf_rows", "shelf_columns", "shelf_apps", "shelf_icon_size", "shelf_dark_background", "drawer_recent_row", "drawer_top_row", "search_contacts", "search_ha",
         "assistant_backend", "assistant_speak", "assistant_ha_agent",
         "work_mode_enabled", "work_mode_folders", "work_mode_days", "work_mode_start", "work_mode_end",
         "ai_folders_enabled", "ai_offline_only", "ai_endpoint", "ai_model", "ai_excluded_folders")
@@ -43,6 +44,10 @@ object BackupCodec {
     fun merge(settings: Preferences, current: LauncherPreferences): LauncherPreferences {
         validateSettings(settings)
         val merged = PreferencesRepository.snapshot(current).toMutablePreferences()
+        // Backups that only stored an accent described the original Prism palette.
+        if (settings[intPreferencesKey("accent_color")] != null && settings[stringPreferencesKey("color_theme")] == null) {
+            merged.remove(stringPreferencesKey("color_theme"))
+        }
         settings.asMap().forEach { (key, value) -> put(merged, key.name, value) }
         return PreferencesRepository.decode(merged).copy(desktopRevision = maxOf(1, current.desktopRevision))
     }
@@ -69,7 +74,8 @@ object BackupCodec {
         val root = JSONObject().put("format", FORMAT)
             .put("version", if(document.pet == null) 2 else 3).put("createdAt", document.createdAt)
         document.pet?.let { root.put("pet", PetBackupSettings.encode(it)) }
-        root.put("grid", JSONObject().put("columns", c.columns).put("rows", c.rows).put("pages", c.pages).put("dockSlots", c.dockSlots))
+        root.put("grid", JSONObject().put("columns", c.columns).put("rows", c.rows).put("pages", c.pages).put("dockSlots", c.dockSlots)
+            .apply { if (c.drawerCategoryRevision > 0) put("drawerCategoryRevision", c.drawerCategoryRevision) })
         val items = JSONArray()
         document.layout.items.forEach { item ->
             items.put(JSONObject().put("id", item.id).put("title", item.title).put("container", item.container).put("position", item.position)
@@ -108,8 +114,11 @@ object BackupCodec {
         val keys = setOf("format", "version", "createdAt", "grid", "items", "settings")
         require(root.keySet() == if(version == 3) keys + "pet" else keys)
         val grid = root.getJSONObject("grid")
-        require(grid.keySet() == setOf("columns", "rows", "pages", "dockSlots"))
-        val config = LayoutConfig(columns = integer(grid, "columns"), rows = integer(grid, "rows"), pages = integer(grid, "pages"), dockSlots = integer(grid, "dockSlots"))
+        require(grid.keySet() - "drawerCategoryRevision" == setOf("columns", "rows", "pages", "dockSlots"))
+        val categoryRevision = if (grid.has("drawerCategoryRevision")) integer(grid, "drawerCategoryRevision") else 0
+        require(categoryRevision >= 0)
+        val config = LayoutConfig(columns = integer(grid, "columns"), rows = integer(grid, "rows"), pages = integer(grid, "pages"),
+            dockSlots = integer(grid, "dockSlots"), drawerCategoryRevision = categoryRevision)
         val items = root.getJSONArray("items")
         require(items.length() <= MAX_ITEMS)
         val parsed = (0 until items.length()).map { index ->
@@ -123,6 +132,8 @@ object BackupCodec {
                 container = string(item, "container"), position = integer(item, "position"), spanX = integer(item, "spanX"), spanY = integer(item, "spanY"))
         }
         val fields = root.getJSONObject("settings")
+        // Earlier backups may include preferences for the retired assistant panel.
+        listOf("rufi_enabled", "rufi_name", "rufi_read", "rufi_rate", "rufi_city").forEach { fields.remove(it) }
         val activeSchema = schema.filterKeys {
             (version >= 2 || it.name !in setOf("icon_pack", "icon_overrides")) &&
                 (it.name !in optionalSettings || fields.has(it.name))

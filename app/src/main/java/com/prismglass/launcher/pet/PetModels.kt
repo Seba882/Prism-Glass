@@ -12,7 +12,11 @@ enum class PetBackgroundMode {
     val isProcedural: Boolean get() = this != PHOTO_PARALLAX
     internal val isPixelScene: Boolean get() = this == PIXEL_FOREST || this == NEON_CITY
 }
-enum class PetWeather { AUTO, NONE, SNOW, RAIN, FIREFLIES, SPARKLES }
+enum class PetWeather {
+    AUTO, NONE, SNOW, RAIN, FIREFLIES, SPARKLES;
+
+    internal val resolved: PetWeather get() = if (this == AUTO) FIREFLIES else this
+}
 enum class PetAppearance { PIXEL_CAT, HOME_ROBOT, PIXEL_FOX }
 enum class PetMotion { CALM, NORMAL, FAST_HOPS }
 enum class PetEffectArea { FULL_SCREEN, LOWER_SCREEN }
@@ -25,10 +29,16 @@ data class PetSettings(val enabled: Boolean = false, val background: PetBackgrou
     val effectSpeed: Float = 1f, val effectSize: Float = 1f, val effectOpacity: Float = .6f,
     val messagesEnabled: Boolean = true, val allMessageApps: Boolean = true, val messageApps: Set<String> = emptySet(),
     val messagesOnly: Boolean = true, val wallpaperEnabled: Boolean = enabled,
-    val restPlace: String? = null, val sleepAt: Int = DEFAULT_SLEEP_AT, val wakeAt: Int = DEFAULT_WAKE_AT) {
-    val sceneEnabled: Boolean get() = enabled || wallpaperEnabled
+    val restPlace: String? = null, val sleepAt: Int = DEFAULT_SLEEP_AT, val wakeAt: Int = DEFAULT_WAKE_AT, val customBubbleSeconds: Int? = null, val nightDesktop: Boolean = false,
+    val talkMode: Boolean = false) {
+    val careEnabled: Boolean get() = enabled && !talkMode
+    val characterEnabled: Boolean get() = enabled || talkMode
+    val bubbleSeconds: Int get() = customBubbleSeconds ?: 3
+    val sceneEnabled: Boolean get() = characterEnabled || wallpaperEnabled
+    internal val hasAmbientEffect: Boolean get() = wallpaperEnabled && weather.resolved != PetWeather.NONE
     fun normalized() = copy(effectIntensity = effectIntensity.safe(.1f, 1f, .5f), effectSpeed = effectSpeed.safe(.4f, 2f, 1f),
         effectSize = effectSize.safe(.5f, 2f, 1f), effectOpacity = effectOpacity.safe(.15f, 1f, .6f),
+        customBubbleSeconds = customBubbleSeconds?.coerceIn(1, 60),
         messageApps = messageApps.filter { it.isNotBlank() }.take(1024).toSet(),
         sleepAt = sleepAt.takeIf { it in 0 until 1440 } ?: DEFAULT_SLEEP_AT,
         wakeAt = wakeAt.takeIf { it in 0 until 1440 } ?: DEFAULT_WAKE_AT)
@@ -45,26 +55,28 @@ internal const val DEFAULT_WAKE_AT = 6 * 60
 internal const val PET_REST_DOCK = "dock"
 internal fun petRestItem(id: String) = "item:$id"
 private fun Float.safe(min: Float, max: Float, fallback: Float) = if(isFinite()) coerceIn(min, max) else fallback
+internal enum class PetCareAction { FEED, CLEAN, PAT, PLAY, REST }
+internal data class PetCareEvent(val action: PetCareAction, val startedAt: Long)
 data class PowerState(val percent: Int = 100, val plugged: Boolean = false)
 private const val EXHAUSTED_ENERGY = 8f
 internal const val RECOVERED_ENERGY = 24f
+private const val SCREEN_ENERGY_RATE_PER_HOUR = 20f
 data class PetStats(val energy: Float = 80f, val happiness: Float = 80f, val cleanliness: Float = 100f,
-    val lastUpdatedTimestamp: Long = System.currentTimeMillis(), val recovering: Boolean = false) {
+    val lastUpdatedTimestamp: Long = System.currentTimeMillis(), val recovering: Boolean = false, val fullness: Float = 80f) {
     val needsRest: Boolean get() = energy <= EXHAUSTED_ENERGY || recovering && energy < RECOVERED_ENERGY
 
     fun advance(now: Long, plugged: Boolean = false, sleeping: Boolean = false, away: Boolean = false): PetStats {
         val hours = (max(0L, now - lastUpdatedTimestamp).coerceAtMost(30L * 86_400_000) / 3_600_000.0).toFloat()
         val rate = when {
-            away -> 8f
-            plugged -> 12f
-            sleeping || needsRest -> 3f
-            else -> -1.2f
+            away -> SCREEN_ENERGY_RATE_PER_HOUR
+            sleeping || needsRest -> if (plugged) 12f else 3f
+            else -> -SCREEN_ENERGY_RATE_PER_HOUR
         }
         val nextEnergy = (energy + hours * rate).coerceIn(0f, 100f)
         val nextRecovering = if (needsRest) nextEnergy < RECOVERED_ENERGY else nextEnergy <= EXHAUSTED_ENERGY
         return copy(energy = nextEnergy, recovering = nextRecovering,
-            happiness = (happiness - hours * 1.5f).coerceIn(0f, 100f), cleanliness = (cleanliness - hours * .8f).coerceIn(0f, 100f),
-            lastUpdatedTimestamp = max(now, lastUpdatedTimestamp))
+            happiness = (happiness - hours * 1.5f).coerceIn(0f, 100f), cleanliness = (cleanliness - hours * if (away) 6f else 30f).coerceIn(0f, 100f),
+            fullness = (fullness - hours * if (away) 10f else 40f).coerceIn(0f, 100f), lastUpdatedTimestamp = max(now, lastUpdatedTimestamp))
     }
 }
 /** Coordinates are launcher-root pixels; position is the centre of the pet's feet. */
@@ -74,7 +86,7 @@ data class PetUiState(val ready: Boolean = false, val mode: PetMode = PetMode.ID
     val visible: Boolean = false, val ripple: Offset? = null, val rippleAge: Float = 2f,
     val parallax: Offset = Offset.Zero, val night: Boolean = false,
     val appearance: PetAppearance = PetAppearance.PIXEL_CAT, val notificationCount: Int = 0, val charging: Boolean = false,
-    val sleepingDesktop: Int? = null)
+    val sleepingDesktop: Int? = null, val nightBlend: Float = 0f)
 
 /** A reversible hop between desktops, driven by the pager rather than a second animation clock. */
 internal fun PetUiState.acrossDesktop(from: Offset, pageDelta: Float, pageWidth: Float): PetUiState {

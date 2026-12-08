@@ -23,12 +23,12 @@ import com.prismglass.launcher.settings.AccentPalette
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AccentPicker(selected: Int, onSelect: (Int) -> Unit) {
-    Text(stringResource(R.string.accent_color), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
+fun AccentPicker(selected: Int?, title: Int = R.string.accent_color, onSelect: (Int) -> Unit) {
+    Text(stringResource(title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
     FlowRow(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         AccentPalette.presets.forEachIndexed { index, color ->
-            val active = AccentPalette.opaque(selected) == color
+            val active = selected?.let(AccentPalette::opaque) == color
             val name = stringResource(ACCENT_NAMES.getOrElse(index) { R.string.accent_color })
             // 48 dp touch target with a named, selectable radio item for screen readers.
             Box(Modifier.size(48.dp).clip(CircleShape)

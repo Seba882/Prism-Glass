@@ -1,6 +1,7 @@
 package com.prismglass.launcher.apps
 
 import android.content.Context
+import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
 import android.graphics.Bitmap
 import android.os.Process
@@ -13,7 +14,6 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.yield
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -34,14 +34,13 @@ class AppsRepository(private val context: Context) {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
     private val iconLock = Mutex()
+    private val catalogLock = Mutex()
+    @Volatile private var launcherActivities = emptyMap<String, LauncherActivityInfo>()
     private val previews = object : LruCache<String, Bitmap>(2 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
     private fun appearanceKey(app: LauncherApp, pack: String, choice: IconChoice?) = "${app.key}|${choice?.pack ?: pack}|${choice?.drawable.orEmpty()}"
     fun previewIcon(app: LauncherApp, pack: String = "", choice: IconChoice? = null): Bitmap? = previews[appearanceKey(app, pack, choice)]
-    suspend fun warmIcons(apps: List<LauncherApp>, pack: String, choices: Map<String, IconChoice>) {
-        for(app in apps) { icon(app, pack, choices[app.key]); yield() }
-    }
     private var signatures = emptyMap<String, String>()
     private val generation = AtomicLong()
     val iconRevision: Long get() = generation.get()
@@ -66,7 +65,9 @@ class AppsRepository(private val context: Context) {
             }
             override fun onPackageChanged(packageName: String, user: UserHandle) = changed()
             override fun onPackagesAvailable(names: Array<out String>, user: UserHandle, replacing: Boolean) = changed()
-            override fun onPackagesUnavailable(names: Array<out String>, user: UserHandle, replacing: Boolean) = changed()
+            override fun onPackagesUnavailable(names: Array<out String>, user: UserHandle, replacing: Boolean) {
+                if (!replacing) changed()
+            }
         }
         val registered = try {
             launcher.registerCallback(callback)
@@ -79,7 +80,7 @@ class AppsRepository(private val context: Context) {
         awaitClose { if (registered) launcher.unregisterCallback(callback) }
     }.conflate()
 
-    suspend fun load(): List<LauncherApp> = withContext(Dispatchers.IO) {
+    suspend fun load(): List<LauncherApp> = withContext(Dispatchers.IO) { catalogLock.withLock {
         // APK path/mtime and density also detect updates missed while callbacks were stopped.
         // All profiles, so apps from an Android work profile (e.g. Intune) are listed too.
         val profiles = runCatching { launcher.profiles }.getOrNull().orEmpty().ifEmpty { listOf(Process.myUserHandle()) }
@@ -87,12 +88,13 @@ class AppsRepository(private val context: Context) {
             .filter { it.componentName.packageName != context.packageName || it.user != Process.myUserHandle() }
             .distinctBy { it.user to it.componentName }
         val apps = activities.map { LauncherApp(it.componentName, it.user,
-            runCatching { it.label.toString() }.getOrDefault(it.componentName.shortClassName)) }
+            runCatching { it.label.toString() }.getOrDefault(it.componentName.shortClassName), it.applicationInfo.category) }
         val next = activities.zip(apps).associate { (info, app) ->
             val apk = info.applicationInfo.sourceDir.orEmpty()
             app.key to "$apk:${File(apk).lastModified()}:${context.resources.configuration}: ${app.label}"
         } + iconPacks.installed().associate { "pack:${it.packageName}" to iconPacks.stamp(it.packageName) }
         synchronized(icons) {
+            launcherActivities = apps.zip(activities).associate { (app, info) -> app.key to info }
             if (next != signatures) {
                 icons.evictAll()
                 previews.evictAll()
@@ -101,7 +103,7 @@ class AppsRepository(private val context: Context) {
             }
         }
         AppSearch.sort(apps)
-    }
+    } }
 
     suspend fun icon(app: LauncherApp, pack: String = "", choice: IconChoice? = null): Bitmap? {
         return withContext(Dispatchers.IO) { iconLock.withLock {
@@ -111,10 +113,12 @@ class AppsRepository(private val context: Context) {
             val revision = generation.get()
             val drawable = choice?.drawable ?: iconPacks.index(selectedPack).components[app.component]
             val themed = drawable?.let { iconPacks.bitmap(selectedPack, it) }
-            val info = launcher.getActivityList(app.component.packageName, app.user)
-                .firstOrNull { it.componentName == app.component } ?: return@withLock null
-            (themed ?: info.getBadgedIcon(context.resources.displayMetrics.densityDpi)
-                .toBitmap(144, 144)).also { bitmap -> synchronized(icons) {
+            val bitmap = themed ?: run {
+                val info = launcherActivities[app.key] ?: launcher.getActivityList(app.component.packageName, app.user)
+                    .firstOrNull { it.componentName == app.component } ?: return@withLock null
+                info.getBadgedIcon(context.resources.displayMetrics.densityDpi).toBitmap(144, 144)
+            }
+            bitmap.also { synchronized(icons) {
                     if (revision == generation.get()) {
                         icons.put(key, bitmap)
                         previews.put(appearanceKey(app, pack, choice), Bitmap.createScaledBitmap(bitmap, 48, 48, true))

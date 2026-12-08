@@ -7,7 +7,6 @@ import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.util.Locale
 import com.prismglass.launcher.apps.AppSearch
-import com.prismglass.launcher.ha.HaConnection
 import com.prismglass.launcher.ha.HaSettings
 import com.prismglass.launcher.ha.HaUrls
 
@@ -83,14 +82,12 @@ data class HaEntity(val id: String, val name: String, val state: String) {
 }
 
 object HaEntities {
-    fun baseUrl(settings: HaSettings): String? {
-        val remote = settings.connection == HaConnection.REMOTE
-        return HaUrls.endpoint(if (remote) settings.remoteUrl else settings.localUrl, remote)?.toASCIIString()?.trimEnd('/')
-    }
-    fun statesUrl(settings: HaSettings): URL? = baseUrl(settings)?.let { URL("$it/api/states") }
-    fun serviceUrl(settings: HaSettings, entity: HaEntity): URL? {
+    fun baseUrl(settings: HaSettings, ssid: String? = null): String? =
+        HaUrls.base(settings, ssid)?.toASCIIString()?.trimEnd('/')
+    fun statesUrl(settings: HaSettings, ssid: String? = null): URL? = baseUrl(settings, ssid)?.let { URL("$it/api/states") }
+    fun serviceUrl(settings: HaSettings, entity: HaEntity, ssid: String? = null): URL? {
         if (!entity.toggleable || !entity.id.matches(Regex("[a-z0-9_]+\\.[a-z0-9_]+"))) return null
-        return baseUrl(settings)?.let { URL("$it/api/services/${entity.domain}/${entity.service}") }
+        return baseUrl(settings, ssid)?.let { URL("$it/api/services/${entity.domain}/${entity.service}") }
     }
     fun serviceBody(entity: HaEntity): String = JSONObject().put("entity_id", entity.id).toString()
 
