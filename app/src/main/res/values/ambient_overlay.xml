@@ -1,0 +1,6 @@
+<resources>
+    <string name="ambient_overlay_title">Efekty nad innymi aplikacjami</string>
+    <string name="ambient_overlay_hint">Android poprosi o zgodę na wyświetlanie efektu nad innymi aplikacjami. Wyłączysz go tutaj lub w powiadomieniu.</string>
+    <string name="ambient_overlay_inactive">Wybierz efekt, który ma być widoczny nad innymi aplikacjami.</string>
+    <string name="ambient_overlay_stop">Wyłącz efekt</string>
+</resources>

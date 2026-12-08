@@ -1,0 +1,7 @@
+<resources>
+    <string name="theme_dark_palettes">Ciemne motywy</string>
+    <string name="theme_other_palettes">Pozostałe motywy</string>
+    <string name="theme_matrix">Matrix</string>
+    <string name="theme_graphite">Grafit</string>
+    <string name="theme_midnight_ink">Nocny atrament</string>
+</resources>

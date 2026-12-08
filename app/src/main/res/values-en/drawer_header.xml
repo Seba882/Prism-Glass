@@ -1,0 +1,7 @@
+<resources>
+    <string name="drawer_more_actions">More drawer options</string>
+    <string name="drawer_layout_and_sort">Layout and sort</string>
+    <string name="drawer_sort_order">App sort order</string>
+    <string name="drawer_sort_ascending">A–Z</string>
+    <string name="drawer_sort_descending">Z–A</string>
+</resources>

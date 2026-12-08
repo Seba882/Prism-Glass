@@ -1,0 +1,7 @@
+<resources>
+    <string name="drawer_more_actions">Więcej opcji szuflady</string>
+    <string name="drawer_layout_and_sort">Układ i sortowanie</string>
+    <string name="drawer_sort_order">Sortowanie aplikacji</string>
+    <string name="drawer_sort_ascending">A–Z</string>
+    <string name="drawer_sort_descending">Z–A</string>
+</resources>
